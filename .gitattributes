@@ -1,0 +1,4 @@
+# Same bytes on every machine, so the service worker hash stays stable
+* text=auto eol=lf
+*.woff2 binary
+*.png binary
