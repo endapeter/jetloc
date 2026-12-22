@@ -2,6 +2,7 @@ import { flights as DB, kv } from './store.js';
 import * as F from './flight.js';
 import * as W from './wx.js';
 import { parseNotams, CAT_LABEL } from './notam.js';
+import { parseFlighty } from './flighty.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf } from './geo.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
@@ -56,6 +57,8 @@ async function refresh(f, manual = false) {
   // Schedule lookups cost quota, so they only repeat close to departure.
   const wait = manual ? 5 * MIN : 40 * MIN;
   if (f.source === 'aerodatabox' && dt - now < 30 * HOUR && now - (f.checked ?? 0) > wait) job('schedule', api(`flight?number=${encodeURIComponent(f.number.replace(/\s/g, ''))}&date=${f.date}`), r => { f.checked = Date.now(); if (r.source !== 'aerodatabox') throw new Error('no schedule'); const x = r.flights.find(x => x.dep.icao === f.dep.icao && x.arr.icao === f.arr.icao); if (x?.dep.sched && x.arr.sched) Object.assign(f, { status: x.status, dep: x.dep, arr: x.arr, aircraft: x.aircraft?.reg || !f.aircraft?.reg ? x.aircraft : f.aircraft }); });
+  // Flighty does not give a callsign, so ask for it once. Only trust an answer for the same route.
+  if (f.source === 'flighty' && !f.callsign && !f.looked && f.airline?.iata) job('callsign', api(`flight?number=${encodeURIComponent(f.number)}&date=${f.date}`).catch(e => { if (e.code === 'not_found') return { flights: [] }; throw e; }), r => { f.looked = true; const x = r.flights.find(x => ap(x.dep)?.icao === f.dep.icao && ap(x.arr)?.icao === f.arr.icao); if (x) { f.callsign = x.callsign; f.airline = { ...x.airline, ...f.airline }; } });
   await Promise.all(jobs); jobs.length = 0;
   if (f.aircraft?.reg || (f.callsign && now > dt - HOUR)) job('aircraft', api(f.aircraft?.reg ? `aircraft?reg=${encodeURIComponent(f.aircraft.reg)}` : `aircraft?callsign=${f.callsign}`), r => { f.plane = { ...r, info: r.info ?? f.plane?.info ?? null }; });
   await Promise.all(jobs);
@@ -88,6 +91,8 @@ const skyFor = (f, d) => { const t = F.depTime(f), s = sun(d.pos, t), c = F.cond
 const night = () => document.documentElement.dataset.theme === 'night';
 
 function sideBlock(s, a, label) { const t = s.revised ?? s.sched, late = s.revised && Math.abs(s.revised - s.sched) >= 3 * MIN; return `<div><div class="soft small">${label}, ${esc(day(t, a.tz))}</div><div class="clock num">${time(t, a.tz)}</div>${late ? `<div class="was num">${time(s.sched, a.tz)}</div>` : ''}<div class="small soft num">${zulu(t)}</div></div>`; }
+function flightyLine(f) { if (f.source !== 'flighty') return ''; const { dep, arr, link } = f.flighty, said = [...new Set([dep, arr].filter(Boolean))].map(x => `“${x}”`).join(', then ');
+  return `<p class="soft small" style="text-align:center">Times from Flighty, imported ${ago(f.imported)}${said ? `, when it said ${esc(said)}` : ''}. Import it again if they change.${link ? `<br><a class="link" href="${esc(link)}" target="_blank" rel="noopener">Live updates on Flighty</a>` : ''}</p>`; }
 function viewFlight(f) {
   const [d, a] = ends(f), now = Date.now(), notes = F.marginNotes(f, d, a, now, { dur }), km = distance(d.pos, a.pos), dt = F.depTime(f), at = F.arrTime(f), diff = F.offsetHours(at, a.tz) - F.offsetHours(dt, d.tz), P = f.plane, info = P?.info, live = P?.live;
   const facts = [['Terminal', f.dep.terminal], ['Gate', f.dep.gate], ['Check-in', f.dep.desk], ['Arrives at', f.arr.terminal && `Terminal ${f.arr.terminal}`], ['Arrival gate', f.arr.gate], ['Bags', f.arr.belt && `Belt ${f.arr.belt}`], ['Duration', dur(at - dt)], ['Distance', dist(km)], ['Clock change', diff ? `${diff > 0 ? '+' : '−'}${Math.abs(diff)} h` : 'None']].filter(x => x[1]);
@@ -99,6 +104,7 @@ function viewFlight(f) {
   <div class="ends">${sideBlock(f.dep, d, 'Leaves')}${sideBlock(f.arr, a, 'Lands')}</div>
   <p class="count" id="count">${esc(countdown(f, now))}</p>
   ${f.status && f.status !== 'Unknown' ? `<p class="soft small" style="text-align:center">Airline status: ${esc(STATUS[f.status] ?? f.status)}</p>` : ''}
+  ${flightyLine(f)}
   <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${esc(v)}</dd></div>`).join('')}</dl>
   ${rule('n' + f.id)}<h2>In the margin</h2>${notes.length ? `<ul class="notes">${notes.map((n, i) => `<li>${dab(LV[n.level], f.id + i)}${n.tab ? `<button data-act="tab" data-v="${n.tab}">${esc(n.text)}</button>` : `<p>${esc(n.text)}</p>`}</li>`).join('')}</ul>` : `<p class="soft">${f.updated ? 'Nothing stands out. A quiet one.' : 'Notes appear here once the weather has been fetched.'}</p>`}
   ${rule('p' + f.id)}<h2>The aircraft</h2>${model || reg ? `${info?.photo ? `<img class="photo" src="${esc(info.photo)}" alt="Photo of ${esc(reg)}" loading="lazy">` : ''}<p class="lede">${esc(model ?? 'Type not known yet')}${reg ? `, registered ${esc(reg)}` : ''}</p>${info?.owner ? `<p class="soft">Operated by ${esc(info.owner)}. Mode S ${esc(info.hex)}.${info.photo ? ' Photo from airport-data.com.' : ''}</p>` : ''}` : '<p class="soft">No aircraft assigned yet. Airlines often confirm the exact airframe only in the last day or so.</p>'}
@@ -205,7 +211,7 @@ function viewLog() {
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
   ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div><label><span>Passcode, if this JetLoc was set up with one</span><input id="pass" type="password" autocomplete="off" value="${esc(S.set.pass)}"></label>
   <h3>Backup</h3><p class="soft">Flights are stored only on this phone.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
-  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: AeroDataBox. Routes and airframes: adsbdb. Positions: adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Coastlines: Natural Earth.</p>`;
+  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Coastlines: Natural Earth.</p>`;
 }
 const dayYear = (t, tz) => F.dayOf(t, tz).slice(0, 4);
 const choice = (l, k, o) => `<label><span>${l}</span><select data-set="${k}">${o.map(([v, t]) => `<option value="${v}" ${S.set[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
@@ -231,7 +237,7 @@ function theme() { const n = S.set.theme === 'night' || S.set.theme === 'auto' &
 
 /* ---------- adding flights ---------- */
 const sheet = $('#sheet'), today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-function askAdd(v = {}) { sheet.innerHTML = `<h2>Add a flight</h2><form id="find" novalidate><div class="two"><label><span>Flight number</span><input name="number" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BA178" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" required value="${esc(v.date ?? today())}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Find flight</button><button type="button" class="link" data-act="byhand">Enter it by hand</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
+function askAdd(v = {}) { sheet.innerHTML = `<h2>Add a flight</h2><form id="find" novalidate><div class="two"><label><span>Flight number</span><input name="number" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BA178" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" required value="${esc(v.date ?? today())}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Find flight</button><button type="button" class="btn" data-act="flighty">Import from Flighty</button><button type="button" class="link" data-act="byhand">Enter it by hand</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
 function show() { if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const err = m => { const e = $('#err'); e.textContent = m; e.hidden = !m; };
 async function find(form) {
@@ -240,10 +246,19 @@ async function find(form) {
   b.disabled = true; b.textContent = 'Looking…'; err('');
   try { const r = await api(`flight?number=${number}&date=${date}`), ok = r.flights.map(x => ({ ...x, source: r.source, date })).filter(x => ap(x.dep) && ap(x.arr));
     if (!ok.length) throw new Error('That flight uses an airport JetLoc does not have. Try entering it by hand.');
-    const full = ok.filter(x => x.dep.sched && x.arr.sched); if (!full.length) return byHand({ ...ok[0], date }, r.reason === 'no_key' ? 'Found the route. This JetLoc has no schedule service connected yet, so please add the times from your booking.' : 'Found the route, but no timetable for that date. Please add the times from your booking.');
+    const full = ok.filter(x => x.dep.sched && x.arr.sched); if (!full.length) return byHand({ ...ok[0], date }, r.reason === 'no_key' ? 'Found the route. Please add the times from your booking, or go back and import the flight from Flighty.' : 'Found the route, but no timetable for that date. Please add the times from your booking.');
     if (full.length === 1) return adopt(full[0]);
     S.choices = full; sheet.innerHTML = `<h2>Which leg?</h2><p>${esc(number)} makes more than one hop that day.</p>${full.map((x, i) => { const d = ap(x.dep), a = ap(x.arr); return `<button class="entry" data-act="leg" data-v="${i}"><strong>${esc(d.city)} to ${esc(a.city)}</strong><span class="num">${time(x.dep.sched, d.tz)}</span></button>`; }).join('')}<div class="acts"><button class="link" data-act="close">Cancel</button></div>`;
   } catch (e) { if ($('#find')) { b.disabled = false; b.textContent = 'Find flight'; err(e.name === 'TimeoutError' || e instanceof TypeError ? 'The connection dropped before an answer came. Try again, or enter it by hand.' : e.message); } }
+}
+function askFlighty() { sheet.innerHTML = `<h2>Import from Flighty</h2><p>In Flighty, share the flight and copy the message. Paste all of it here. This works offline too.</p><form id="flighty" novalidate><label><span>Flighty message</span><textarea name="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="KLM 984 on 23 Dec 2026 …"></textarea></label><p class="err" id="err" role="alert" hidden></p><div class="row acts"><button class="btn solid">Import flight</button><button type="button" class="link" data-act="add">Back</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
+async function fromFlighty(form) {
+  const text = form.text.value; if (!text.trim()) return err('Paste the message from Flighty first.');
+  let all; try { all = parseFlighty(text, S.table); } catch (e) { return err(e.message); }
+  // A second import of the same flight updates it. Details that Flighty left out are kept.
+  const fresh = all.map(x => { const old = S.list.find(f => f.id === flightId(x)); return { ...x, imported: Date.now(), airline: { ...old?.airline, ...x.airline }, dep: { ...old?.dep, ...x.dep }, arr: { ...old?.arr, ...x.arr } }; });
+  for (const x of fresh.slice(1)) { const id = flightId(x), f = { ...S.list.find(q => q.id === id), ...x, id }; S.list = [...S.list.filter(q => q.id !== id), f]; await save(f); }
+  await adopt(fresh[0]); if (fresh.length > 1) toast(`${fresh.length} flights imported. The others are in the logbook.`);
 }
 function byHand(v = {}, msg = '') { S.draft = v; const d = v.dep && ap(v.dep), a = v.arr && ap(v.arr), T = (s, x) => s?.sched && x ? time(s.sched, x.tz) : '';
   sheet.innerHTML = `<h2>${v.id ? 'Edit details' : 'Flight details'}</h2>${msg ? `<p>${esc(msg)}</p>` : ''}<form id="hand" novalidate><div class="two"><label><span>Flight number</span><input name="number" autocapitalize="characters" autocomplete="off" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" value="${esc(v.date ?? today())}"></label><label><span>From (JFK or KJFK)</span><input name="from" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(d?.iata)}"></label><label><span>To</span><input name="to" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(a?.iata)}"></label><label><span>Leaves, local time</span><input name="dt" type="time" value="${T(v.dep, d)}"></label><label><span>Lands, local time</span><input name="at" type="time" value="${T(v.arr, a)}"></label><label><span>Registration, if known</span><input name="reg" maxlength="10" autocapitalize="characters" autocomplete="off" value="${esc(v.aircraft?.reg)}"></label><label><span>Gate, if known</span><input name="gate" maxlength="8" autocomplete="off" value="${esc(v.dep?.gate)}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Save flight</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
@@ -256,13 +271,14 @@ function fromHand(form) {
   const same = v.id && v.dep && ap(v.dep) === d && ap(v.arr) === a, reg = g('reg');
   adopt({ ...v, number: g('number'), date: form.date.value, source: same && v.dep.sched === dt && v.arr.sched === at ? v.source : 'hand', status: v.status ?? 'Unknown', dep: { ...keep(v.dep, d, dt), gate: g('gate') || null }, arr: keep(v.arr, a, at), aircraft: reg ? { ...(v.aircraft?.reg === reg ? v.aircraft : {}), reg } : v.aircraft?.model ? { model: v.aircraft.model } : null, ...(v.aircraft?.reg !== (reg || undefined) ? { plane: null } : {}), ...(same ? {} : { wx: null, winds: null, hazards: null, airport: null }) });
 }
-async function adopt(x) { const [d, a] = ends(x), id = x.id ?? `${x.number.replace(/\s/g, '')}-${x.date}-${d.iata}${a.iata}`, old = S.list.find(f => f.id === id); x.dep = { ...x.dep, icao: d.icao, iata: d.iata }; x.arr = { ...x.arr, icao: a.icao, iata: a.iata }; const f = { ...old, ...x, id, checked: x.source === 'aerodatabox' && !x.id ? Date.now() : x.checked ?? old?.checked };
+const flightId = x => { const [d, a] = ends(x); return x.id ?? `${x.number.replace(/\s/g, '')}-${x.date}-${d.iata}${a.iata}`; };
+async function adopt(x) { const [d, a] = ends(x), id = flightId(x), old = S.list.find(f => f.id === id); x.dep = { ...x.dep, icao: d.icao, iata: d.iata }; x.arr = { ...x.arr, icao: a.icao, iata: a.iata }; const f = { ...old, ...x, id, checked: x.source === 'aerodatabox' && !x.id ? Date.now() : x.checked ?? old?.checked };
   S.list = [...S.list.filter(q => q.id !== id), f]; S.id = id; S.tab = 'flight'; S.end = 'dep'; await save(f); kv.set('last', id); sheet.close(); render(); navigator.storage?.persist?.(); refresh(f); }
 function sample() { const t = Math.ceil((Date.now() + 2.5 * HOUR) / (5 * MIN)) * 5 * MIN; adopt({ number: 'BA178', callsign: 'BAW178', airline: { name: 'British Airways', iata: 'BA', icao: 'BAW' }, sample: true, source: 'sample', status: 'Unknown', date: F.dayOf(t, 'America/New_York'), dep: { icao: 'KJFK', iata: 'JFK', sched: t }, arr: { icao: 'EGLL', iata: 'LHR', sched: t + 6.9 * HOUR }, aircraft: { reg: 'G-XWBA', model: 'Airbus A350-1000' } }); }
 
 /* ---------- actions ---------- */
 const ACT = {
-  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, refresh: () => refresh(cur(), true), add: () => askAdd(), sample, close: () => sheet.close(),
+  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, refresh: () => refresh(cur(), true), add: () => askAdd(), flighty: askFlighty, sample, close: () => sheet.close(),
   byhand: () => { const f = $('#find'); byHand({ number: f.number.value.toUpperCase(), date: f.date.value }); }, edit: () => byHand(cur()), leg: v => adopt(S.choices[+v]), open: v => { S.id = v; kv.set('last', v); S.tab = 'flight'; S.end = 'dep'; render(); auto(); },
   gloss: (_, b) => { const r = b.closest('.raw'), on = b.getAttribute('aria-pressed') === 'true'; $$('button', r).forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', String(!on)); $(`#${r.id}-g`).textContent = on ? 'Tap any group to see what it means.' : b.dataset.t; },
   remove: () => { const f = cur(); sheet.innerHTML = `<h2>Remove ${esc(f.number)}?</h2><p>This deletes its saved weather, notices and your note from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallyremove">Remove flight</button><button class="link" data-act="close">Keep it</button></div>`; show(); },
@@ -278,7 +294,7 @@ const pick = () => { const n = Date.now(), s = [...S.list].sort((a, b) => F.depT
 const auto = () => { const f = cur(); if (f && document.visibilityState === 'visible' && Date.now() - (f.updated ?? 0) > 10 * MIN) refresh(f); };
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act]?.(b.dataset.v, b); else if (e.target === sheet) sheet.close(); });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); if (e.target.id === 'flighty') fromFlighty(e.target); });
 document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'pass') { S.set.pass = t.value; kv.set('settings', S.set); toast('Passcode saved on this phone.'); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
 let mt; document.addEventListener('input', e => { if (e.target.id === 'memo') { const f = cur(); f.memo = e.target.value; clearTimeout(mt); mt = setTimeout(() => save(f), 400); } });
 addEventListener('online', () => { head(); auto(); }); addEventListener('offline', head); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { tick(); auto(); } else { const f = cur(); if (f) save(f); } });
