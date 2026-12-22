@@ -57,3 +57,7 @@ test('an aircraft out of range is not reported as a failed lookup', async () => 
   const none = await aircraftWith({}, () => new Response('no', { status: 429 }));
   assert.deepEqual(none.calls, [['api.adsb.lol', undefined]]); assert.equal(none.body.reachable, false);
 });
+test('a missing altitude stays missing instead of becoming zero', async () => {
+  const { alt_baro, ...bare } = seenPlane, ask = p => aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json({ ac: [p] }));
+  assert.equal((await ask(bare)).body.live.alt, null); assert.equal((await ask({ ...bare, alt_geom: 36500 })).body.live.alt, 36500);
+});

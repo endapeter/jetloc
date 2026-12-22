@@ -30,7 +30,7 @@ export async function onRequestGet(ctx) {
     const id = reg || live?.r;
     const info = id && /^[A-Z0-9-]{3,10}$/.test(id) ? await getJSON(`https://api.adsbdb.com/v0/aircraft/${id}`).then(r => r?.response?.aircraft ?? null).catch(() => null) : null;
     return json({ fetched: Date.now(), reachable: live !== undefined, failed,
-      live: live ? { reg: live.r ?? null, type: live.t ?? null, callsign: live.flight?.trim() ?? null, lat: live.lat, lon: live.lon, alt: live.alt_baro, gs: live.gs, track: live.track, vs: live.baro_rate ?? null, seen: Date.now() - (live.seen_pos ?? 0) * 1000 } : null,
+      live: live ? { reg: live.r ?? null, type: live.t ?? null, callsign: live.flight?.trim() ?? null, lat: live.lat, lon: live.lon, alt: live.alt_baro ?? live.alt_geom ?? null, gs: live.gs, track: live.track, vs: live.baro_rate ?? null, seen: Date.now() - (live.seen_pos ?? 0) * 1000 } : null,
       info: info && { reg: info.registration, type: `${info.manufacturer} ${info.type}`, icaoType: info.icao_type, hex: info.mode_s, owner: info.registered_owner, photo: /^https:\/\//.test(info.url_photo_thumbnail ?? '') ? info.url_photo_thumbnail : null } });
   });
 }
