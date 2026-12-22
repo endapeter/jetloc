@@ -51,12 +51,12 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 - AeroDataBox is tested only against mocked responses, not yet with a real key.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
-- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production though they work locally.
+- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB is tested only against mocked responses, not yet with a real key.
 - Not yet tested on a real iPhone, including GPS.
 
 ## Environment
 
-- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
+- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FLYITALYADSB_KEY`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
 - On Windows, a very long folder path makes Wrangler fail with `SQLITE_CANTOPEN`. Keep the checkout somewhere short.
 - The Claude desktop browser pane blocks service workers on remote HTTPS sites. Test offline behaviour on localhost by stopping the server and reloading, or in a real browser.
 - When probing for offline behaviour, fetch with `cache: 'no-store'`; API answers carry short browser cache lifetimes.

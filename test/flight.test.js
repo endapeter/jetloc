@@ -37,3 +37,23 @@ import { onRequestGet as aircraft } from '../functions/api/aircraft.js';
 test('aircraft details survive a refused position lookup', async () => {
   const real = globalThis.fetch; globalThis.fetch = async u => /adsb\.lol/.test(u) ? new Response('no', { status: 429 }) : Response.json({ response: { aircraft: { registration: 'G-XWBB', manufacturer: 'Airbus', type: 'A350 1041' } } });
   try { const j = await (await aircraft({ request: new Request('https://x.test/api/aircraft?reg=G-XWBB'), env: {}, waitUntil() {} })).json(); assert.equal(j.reachable, false); assert.equal(j.info.reg, 'G-XWBB'); assert.match(j.failed[0], /answered 429/); } finally { globalThis.fetch = real; } });
+
+const aircraftWith = async (env, answer) => {
+  const real = globalThis.fetch, calls = [];
+  globalThis.fetch = async (u, o) => { if (/adsbdb/.test(u)) return Response.json({}); calls.push([new URL(u).hostname, o.headers['x-api-key']]); return answer(String(u)); };
+  try { return { calls, body: await (await aircraft({ request: new Request('https://x.test/api/aircraft?reg=G-XWBB'), env, waitUntil() {} })).json() }; } finally { globalThis.fetch = real; }
+};
+const seenPlane = { r: 'G-XWBB', t: 'A35K', flight: 'BAW178  ', lat: 51, lon: -20, alt_baro: 37000, gs: 510, track: 80, seen_pos: 2 };
+test('live position comes from the keyed source, and the key goes nowhere else', async () => {
+  const hit = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json({ ac: [seenPlane] }));
+  assert.deepEqual(hit.calls, [['api.flyitalyadsb.com', 'k']]); assert.equal(hit.body.live.callsign, 'BAW178'); assert.equal(hit.body.live.alt, 37000); assert.equal(hit.body.reachable, true);
+  const next = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => /flyitaly/.test(u) ? new Response('no', { status: 429 }) : Response.json({ ac: [seenPlane] }));
+  assert.deepEqual(next.calls, [['api.flyitalyadsb.com', 'k'], ['api.adsb.lol', undefined]]); assert.equal(next.body.live.lat, 51); assert.match(next.body.failed[0], /flyitalyadsb\.com answered 429/);
+  assert.ok(!JSON.stringify(next.body).includes('"k"'));
+});
+test('an aircraft out of range is not reported as a failed lookup', async () => {
+  const r = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => /flyitaly/.test(u) ? Response.json({ ac: [] }) : new Response('no', { status: 429 }));
+  assert.equal(r.body.reachable, true); assert.equal(r.body.live, null);
+  const none = await aircraftWith({}, () => new Response('no', { status: 429 }));
+  assert.deepEqual(none.calls, [['api.adsb.lol', undefined]]); assert.equal(none.body.reachable, false);
+});
