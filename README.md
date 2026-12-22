@@ -45,4 +45,4 @@ Flights are stored only in the browser on your device.
 
 ## Data
 
-NOAA Aviation Weather Center, AeroDataBox, adsbdb, adsb.lol, adsb.fi, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.
+NOAA Aviation Weather Center, AeroDataBox, adsbdb, adsb.lol, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.

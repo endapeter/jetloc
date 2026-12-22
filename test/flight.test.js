@@ -34,6 +34,6 @@ test('runways from D-ATIS', () => {
   assert.deepEqual(atisRunways('SIMUL ILS APCHS IN USE, LNDG RWYS 8L, 9R AND 10. DEPG RWYS 8R, 9L.', 'arr'), ['08L', '09R', '10']);
   assert.deepEqual(atisRunways('LANDING RY 22L DEPG RY 22R.', 'dep'), ['22R']); });
 import { onRequestGet as aircraft } from '../functions/api/aircraft.js';
-test('aircraft position falls back to the second network', async () => {
-  const real = globalThis.fetch; globalThis.fetch = async u => /adsb\.lol/.test(u) ? new Response('no', { status: 403 }) : /adsb\.fi/.test(u) ? Response.json({ ac: [{ r: 'G-XWBB', lat: 50, lon: -20, gs: 480, alt_baro: 37000 }] }) : new Response('', { status: 404 });
-  try { const j = await (await aircraft({ request: new Request('https://x.test/api/aircraft?reg=G-XWBB'), env: {}, waitUntil() {} })).json(); assert.equal(j.live.lat, 50); assert.match(j.failed[0], /adsb\.lol answered 403/); } finally { globalThis.fetch = real; } });
+test('aircraft details survive a refused position lookup', async () => {
+  const real = globalThis.fetch; globalThis.fetch = async u => /adsb\.lol/.test(u) ? new Response('no', { status: 429 }) : Response.json({ response: { aircraft: { registration: 'G-XWBB', manufacturer: 'Airbus', type: 'A350 1041' } } });
+  try { const j = await (await aircraft({ request: new Request('https://x.test/api/aircraft?reg=G-XWBB'), env: {}, waitUntil() {} })).json(); assert.equal(j.reachable, false); assert.equal(j.info.reg, 'G-XWBB'); assert.match(j.failed[0], /answered 429/); } finally { globalThis.fetch = real; } });
