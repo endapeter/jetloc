@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JetLoc</title>
+<meta name="description" content="A hand-drawn flight companion that keeps working in airplane mode.">
+<meta name="theme-color" content="#efe7d5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="JetLoc">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preload" href="/fonts/im-fell-english-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/app.js"></script>
+</head>
+<body>
+<header id="top"></header>
+<main id="view" tabindex="-1"><p class="loading">Opening the sketchbook…</p></main>
+<nav id="tabs" aria-label="Sections" hidden></nav>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript><p>JetLoc needs JavaScript to decode weather and work offline.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,7 @@
+import fs from 'node:fs'; import sharp from 'sharp'; import { PLANE, box, rng } from '../public/js/sketch.js';
+const css = '<style>path{fill:none;stroke:#1d2742;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.body-wash{fill:#f7f1e3;stroke:none}.tail-wash{fill:#b8402f;stroke:none}.windows{stroke-dasharray:.1 5;stroke-width:2.2}</style>';
+const icon = k => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">${css}<rect width="160" height="160" fill="#efe7d5"/><g transform="translate(80 80) scale(${k}) translate(-80 -80)"><circle cx="80" cy="74" r="50" fill="#78b2cf" opacity=".55"/><circle cx="86" cy="70" r="43" fill="#4e93bf" opacity=".4"/><circle cx="104" cy="52" r="15" fill="#e2a34a" opacity=".9"/><path d="M22 128C58 118 104 118 138 127" style="stroke-dasharray:2 7"/><g transform="translate(16 92) rotate(-17) scale(1.12)">${PLANE}</g></g></svg>`;
+fs.writeFileSync('public/icons/icon.svg', icon(1));
+const png = (k, s, n) => sharp(Buffer.from(icon(k)), { density: 300 }).resize(s, s).png().toFile(`public/icons/${n}.png`);
+await Promise.all([png(1, 192, 'icon-192'), png(1, 512, 'icon-512'), png(.76, 512, 'maskable-512'), png(.92, 180, 'apple-touch-icon')]);
+for (const [n, c] of [['box', '#1d2742'], ['box-night', '#ece4cf']]) { const r = rng('box'); fs.writeFileSync(`public/icons/${n}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80"><path d="${box(5, 5, 190, 70, r, 1.1)}" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/></svg>`); }

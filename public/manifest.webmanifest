@@ -1,0 +1,2 @@
+{"name":"JetLoc","short_name":"JetLoc","description":"A hand-drawn flight companion that keeps working in airplane mode.","id":"/","start_url":"/","scope":"/","display":"standalone","orientation":"any","background_color":"#efe7d5","theme_color":"#efe7d5","categories":["travel","weather"],
+"icons":[{"src":"/icons/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icons/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"/icons/maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

@@ -1,0 +1,31 @@
+{
+  "name": "jetloc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A hand-drawn, offline-first flight companion for avgeeks.",
+  "scripts": {
+    "dev": "wrangler pages dev --port 8788",
+    "test": "node --test",
+    "build:data": "node scripts/build-data.mjs",
+    "build:icons": "node scripts/build-icons.mjs",
+    "build": "node scripts/stamp-sw.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/alegreya": "^5.3.1",
+    "@fontsource/courier-prime": "^5.3.1",
+    "@fontsource/im-fell-english": "^5.3.1",
+    "@fontsource/kalam": "^5.3.1",
+    "sharp": "^0.35.6",
+    "topojson-client": "^3.1.0",
+    "tz-lookup": "^6.1.25",
+    "world-atlas": "^2.0.2",
+    "wrangler": "^4.177.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "sharp@0.35.6": true,
+    "sharp@0.35.5": true,
+    "workerd@1.20261217.1": true
+  }
+}

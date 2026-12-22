@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local development. On Cloudflare, add these as encrypted secrets.
+AERODATABOX_KEY=
+# "rapidapi" or "apimarket", depending on where you subscribed
+AERODATABOX_PROVIDER=rapidapi
+# Optional: require this passcode for flight lookups, so strangers cannot spend your quota
+APP_PASSCODE=
+# Optional: FAA NOTAM API credentials. Untested until you have access.
+FAA_CLIENT_ID=
+FAA_CLIENT_SECRET=

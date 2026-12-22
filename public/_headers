@@ -1,0 +1,8 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(self), camera=(), microphone=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://image.airport-data.com https://airport-data.com; connect-src 'self' https://image.airport-data.com https://airport-data.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+
+/sw.js
+  Cache-Control: no-cache
