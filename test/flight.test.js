@@ -43,9 +43,9 @@ const aircraftWith = async (env, answer) => {
   globalThis.fetch = async (u, o) => { if (/adsbdb/.test(u)) return Response.json({}); calls.push([new URL(u).hostname, o.headers['x-api-key']]); return answer(String(u)); };
   try { return { calls, body: await (await aircraft({ request: new Request('https://x.test/api/aircraft?reg=G-XWBB'), env, waitUntil() {} })).json() }; } finally { globalThis.fetch = real; }
 };
-const seenPlane = { r: 'G-XWBB', t: 'A35K', flight: 'BAW178  ', lat: 51, lon: -20, alt_baro: 37000, gs: 510, track: 80, seen_pos: 2 };
+const seenPlane = { hex: '4076e9', r: 'G-XWBB', t: 'A35K', flight: 'BAW178  ', lat: 51, lon: -20, alt_baro: 37000, gs: 510, track: 80, seen_pos: 2 };
 test('live position comes from the keyed source, and the key goes nowhere else', async () => {
-  const hit = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json({ ac: [seenPlane] }));
+  const hit = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json(seenPlane));
   assert.deepEqual(hit.calls, [['api.flyitalyadsb.com', 'k']]); assert.equal(hit.body.live.callsign, 'BAW178'); assert.equal(hit.body.live.alt, 37000); assert.equal(hit.body.reachable, true);
   const next = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => /flyitaly/.test(u) ? new Response('no', { status: 429 }) : Response.json({ ac: [seenPlane] }));
   assert.deepEqual(next.calls, [['api.flyitalyadsb.com', 'k'], ['api.adsb.lol', undefined]]); assert.equal(next.body.live.lat, 51); assert.match(next.body.failed[0], /flyitalyadsb\.com answered 429/);
@@ -60,6 +60,6 @@ test('an aircraft out of range is not reported as a failed lookup', async () => 
   assert.deepEqual(none.calls, [['api.adsb.lol', undefined]]); assert.equal(none.body.reachable, false);
 });
 test('a missing altitude stays missing instead of becoming zero', async () => {
-  const { alt_baro, ...bare } = seenPlane, ask = p => aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json({ ac: [p] }));
+  const { alt_baro, ...bare } = seenPlane, ask = p => aircraftWith({ FLYITALYADSB_KEY: 'k' }, () => Response.json(p));
   assert.equal((await ask(bare)).body.live.alt, null); assert.equal((await ask({ ...bare, alt_geom: 36500 })).body.live.alt, 36500);
 });

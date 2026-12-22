@@ -1,6 +1,6 @@
 import { json, fail, get, getJSON, cached } from '../_lib.js';
 
-/** Position sources in the order they are tried. Both answer in the readsb format. */
+/** Position sources in the order they are tried. Both describe an aircraft in the readsb format. */
 const sources = env => [
   ...(env?.FLYITALYADSB_KEY ? [{ base: 'https://api.flyitalyadsb.com/v2', headers: { 'x-api-key': env.FLYITALYADSB_KEY } }] : []),
   // adsb.lol needs no key, but often rate-limits Cloudflare's shared addresses.
@@ -10,9 +10,11 @@ const sources = env => [
 async function ask(source, path) {
   const r = await get(`${source.base}/${path}`, { headers: source.headers, timeout: 6000 }), body = await r.json().catch(() => null);
   if (r.ok && Array.isArray(body?.ac)) return body.ac;
+  // FlyItalyADSB sends a single match on its own, not in a list.
+  if (r.ok && body?.hex) return [body];
   // FlyItalyADSB answers 404 "not found" when it simply cannot see the aircraft right now.
   if (r.status === 404 && body?.error === 'not found') return [];
-  throw new Error(`${new URL(source.base).hostname} answered ${r.ok ? 'without a list of aircraft' : r.status}`);
+  throw new Error(`${new URL(source.base).hostname} answered ${r.ok ? 'in an unknown format' : r.status}`);
 }
 
 /** `live` stays undefined when no source answered, and is null when one answered but cannot see the aircraft. */
