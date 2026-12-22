@@ -51,7 +51,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 - AeroDataBox is tested only against mocked responses, not yet with a real key.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
-- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB is tested only against mocked responses, not yet with a real key.
+- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.
 - Not yet tested on a real iPhone, including GPS.
 
 ## Environment
