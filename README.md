@@ -13,7 +13,9 @@ npm test
 npm run build    # restamps the service worker; run after changing anything in public/
 ```
 
-For schedule lookups, copy `.dev.vars.example` to `.dev.vars` and add your AeroDataBox key.
+To add a flight with its times, share it from Flighty, copy the message and choose Add a flight, Import from Flighty. No account or key is needed.
+
+AeroDataBox lookups are optional and need a paid key. To use them, copy `.dev.vars.example` to `.dev.vars` and add it.
 
 On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CANTOPEN`). Use a shorter path.
 
@@ -25,7 +27,7 @@ On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CAN
 
 | Name | Needed | Purpose |
 | --- | --- | --- |
-| `AERODATABOX_KEY` | For times, gates and aircraft | Without it, lookups give only the route |
+| `AERODATABOX_KEY` | Optional, paid | Without it, lookups give only the route |
 | `AERODATABOX_PROVIDER` | If you used API.Market | `rapidapi` (default) or `apimarket` |
 | `APP_PASSCODE` | Recommended | Stops strangers spending your quota. Enter the same code in JetLoc's settings |
 | `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET` | Optional | Automatic NOTAMs. This adapter is untested |
@@ -35,6 +37,7 @@ On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CAN
 ## How it fits together
 
 - `public/js/wx.js`, `notam.js`: METAR, TAF and NOTAM decoding, all on the device
+- `public/js/flighty.js`: reads pasted Flighty messages
 - `public/js/flight.js`, `geo.js`: runways, winds, sun, landmarks and margin notes
 - `public/js/sketch.js`: ink lines and watercolour
 - `public/js/app.js`: pages and interaction
