@@ -1,4 +1,4 @@
-import { json, fail, getJSON, cached } from '../_lib.js';
+import { json, fail, get, getJSON, cached } from '../_lib.js';
 
 /** Position sources in the order they are tried. Both answer in the readsb format. */
 const sources = env => [
@@ -7,12 +7,20 @@ const sources = env => [
   { base: 'https://api.adsb.lol/v2', headers: {} },
 ];
 
+async function ask(source, path) {
+  const r = await get(`${source.base}/${path}`, { headers: source.headers, timeout: 6000 }), body = await r.json().catch(() => null);
+  if (r.ok && Array.isArray(body?.ac)) return body.ac;
+  // FlyItalyADSB answers 404 "not found" when it simply cannot see the aircraft right now.
+  if (r.status === 404 && body?.error === 'not found') return [];
+  throw new Error(`${new URL(source.base).hostname} answered ${r.ok ? 'without a list of aircraft' : r.status}`);
+}
+
 /** `live` stays undefined when no source answered, and is null when one answered but cannot see the aircraft. */
 async function position(env, path) {
   let live; const failed = [];
   for (const s of sources(env)) {
     try {
-      const found = (await getJSON(`${s.base}/${path}`, { headers: s.headers, timeout: 6000 }))?.ac?.find(a => Number.isFinite(a.lat) && Number.isFinite(a.lon));
+      const found = (await ask(s, path)).find(a => Number.isFinite(a.lat) && Number.isFinite(a.lon));
       live = found ?? live ?? null;
       if (found) break;
     } catch (e) { failed.push(e.message); }

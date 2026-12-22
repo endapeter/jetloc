@@ -52,8 +52,10 @@ test('live position comes from the keyed source, and the key goes nowhere else',
   assert.ok(!JSON.stringify(next.body).includes('"k"'));
 });
 test('an aircraft out of range is not reported as a failed lookup', async () => {
-  const r = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => /flyitaly/.test(u) ? Response.json({ ac: [] }) : new Response('no', { status: 429 }));
+  const r = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => /flyitaly/.test(u) ? Response.json({ error: 'not found', tried: ['G-XWBB'] }, { status: 404 }) : new Response('no', { status: 429 }));
   assert.equal(r.body.reachable, true); assert.equal(r.body.live, null);
+  const lost = await aircraftWith({ FLYITALYADSB_KEY: 'k' }, u => new Response('<h1>404</h1>', { status: /flyitaly/.test(u) ? 404 : 429 }));
+  assert.equal(lost.body.reachable, false);
   const none = await aircraftWith({}, () => new Response('no', { status: 429 }));
   assert.deepEqual(none.calls, [['api.adsb.lol', undefined]]); assert.equal(none.body.reachable, false);
 });
