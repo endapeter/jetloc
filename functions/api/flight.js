@@ -5,13 +5,6 @@ const HOSTS = {
   apimarket: { base: 'https://prod.api.market/api/v1/aedbx/aerodatabox', headers: k => ({ 'x-api-market-key': k }) },
 };
 
-function samePasscode(a, b) {
-  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
-  let d = x.length ^ y.length;
-  for (let i = 0; i < y.length; i++) d |= (x[i % (x.length || 1)] ?? 0) ^ y[i];
-  return d === 0;
-}
-
 const time = t => { const v = t?.utc; if (!v) return null; const ms = Date.parse(String(v).trim().replace(' ', 'T')); return Number.isFinite(ms) ? ms : null; };
 const side = m => ({
   icao: m?.airport?.icao ?? null, iata: m?.airport?.iata ?? null, name: m?.airport?.name ?? null,
@@ -44,8 +37,6 @@ export async function onRequestGet(ctx) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'bad_date', 'Pick a departure date.');
 
   if (env.AERODATABOX_KEY) {
-    if (env.APP_PASSCODE && !samePasscode(request.headers.get('x-jetloc-passcode') ?? '', env.APP_PASSCODE))
-      return fail(401, 'passcode', 'This JetLoc needs its passcode for flight lookups. Add it in Settings.');
     const h = HOSTS[env.AERODATABOX_PROVIDER] ?? HOSTS.rapidapi;
     try {
       return await cached(ctx, `flight/${number}/${date}`, 300, async () => {

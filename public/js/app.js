@@ -8,7 +8,7 @@ import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const HOUR = 36e5, MIN = 6e4;
-const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km', pass: '' }, busy: false, table: null, gps: null, watch: null, showAll: false };
+const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km' }, busy: false, table: null, gps: null, watch: null, showAll: false };
 const cur = () => S.list.find(f => f.id === S.id) ?? null;
 const ends = f => [ap(f.dep), ap(f.arr)];
 const ap = s => F.findAirport(S.table, s.icao) ?? F.findAirport(S.table, s.iata);
@@ -37,8 +37,8 @@ const ico = k => `<svg class="ic" viewBox="0 0 27 27" aria-hidden="true"><path c
 
 /* ---------- network ---------- */
 async function api(path) {
-  const r = await fetch(`/api/${path}`, { headers: S.set.pass ? { 'x-jetloc-passcode': S.set.pass } : {}, signal: AbortSignal.timeout(20000) });
-  const j = await r.json().catch(() => null); if (!r.ok || !j) throw Object.assign(new Error(j?.message ?? 'The server did not answer properly.'), { code: j?.error }); return j;
+  const r = await fetch(`/api/${path}`, { signal: AbortSignal.timeout(20000) });
+  const j = await r.json().catch(() => null); if (r.status === 401) { askCode(); throw Object.assign(new Error('JetLoc needs your access code first.'), { code: 'passcode' }); } if (!r.ok || !j) throw Object.assign(new Error(j?.message ?? 'The server did not answer properly.'), { code: j?.error }); return j;
 }
 async function save(f) { try { await DB.put(f); } catch { toast('This phone would not save the flight. Storage may be full.'); } }
 
@@ -48,7 +48,7 @@ async function refresh(f, manual = false) {
   if (now > at + 6 * HOUR) { if (manual) toast('This flight is over, so its page is kept as it was.'); return; }
   S.busy = true; document.body.classList.add('busy'); head();
   const ids = `${d.icao},${a.icao}`, jobs = [], fails = [];
-  const job = (name, p, take) => jobs.push(p.then(take).catch(e => { fails.push(name); if (manual && e.code === 'passcode') toast(e.message); }));
+  const job = (name, p, take) => jobs.push(p.then(take).catch(e => { fails.push(name); }));
   job('weather', api(`wx?ids=${ids}`), r => { const old = f.wx?.stations ?? {}; for (const i in r.stations) { if (r.failed?.includes('metar')) r.stations[i].metars = old[i]?.metars ?? []; if (r.failed?.includes('taf')) r.stations[i].taf = old[i]?.taf ?? null; } f.wx = r; if (r.failed?.length) fails.push('weather'); });
   job('route warnings', api('hazards'), r => { f.hazards = r; f.hazards.sigmets = F.sigmetsOn(f, d, a).map(({ crosses, at, near, inTime, ...s }) => s); });
   job('airport status', api(`airport?ids=${ids}&iata=${d.iata},${a.iata}`), r => { f.airport = r; });
@@ -203,7 +203,7 @@ function viewLog() {
   return `<h1>Logbook</h1><div class="acts"><button class="btn solid" data-act="add">Add a flight</button></div>
   ${up.length ? `${rule('l1')}<h2>Ahead</h2>${up.map(row).join('')}` : ''}${past.length ? `${rule('l2')}<h2>Flown</h2>${past.map(row).join('')}` : ''}
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
-  ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div><label><span>Passcode, if this JetLoc was set up with one</span><input id="pass" type="password" autocomplete="off" value="${esc(S.set.pass)}"></label>
+  ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div>
   <h3>Backup</h3><p class="soft">Flights are stored only on this phone.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
   ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: AeroDataBox. Routes and airframes: adsbdb. Positions: adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Coastlines: Natural Earth.</p>`;
 }
@@ -232,6 +232,14 @@ function theme() { const n = S.set.theme === 'night' || S.set.theme === 'auto' &
 /* ---------- adding flights ---------- */
 const sheet = $('#sheet'), today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function askAdd(v = {}) { sheet.innerHTML = `<h2>Add a flight</h2><form id="find" novalidate><div class="two"><label><span>Flight number</span><input name="number" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BA178" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" required value="${esc(v.date ?? today())}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Find flight</button><button type="button" class="link" data-act="byhand">Enter it by hand</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
+// Shown when the server no longer knows this phone. Saved flights stay readable behind it.
+function askCode() { const q = sheet.open && $('#find'); if (sheet.open && !q || S.asked && !q) return; S.asked = true; S.adding = q ? { number: q.number.value, date: q.date.value } : null; sheet.innerHTML = `<h2>Your access code</h2><p>JetLoc needs your code before it can fetch anything new. Your saved flights are still here.</p><form id="unlock" novalidate><label><span>Code</span><input name="code" type="password" required autocomplete="current-password" autocapitalize="none" spellcheck="false"></label><p class="err" id="err" role="alert" hidden></p><div class="row acts"><button class="btn solid">Unlock</button><button type="button" class="link" data-act="close">Not now</button></div></form>`; show(); }
+async function unlock(form) {
+  const err = $('#err'), say = m => { err.textContent = m; err.hidden = false; }; if (!form.code.value.trim()) return say('Enter the code you were given.');
+  const r = await fetch('/unlock', { method: 'POST', headers: { accept: 'application/json' }, body: new FormData(form), signal: AbortSignal.timeout(20000) }).catch(() => null), j = await r?.json().catch(() => null);
+  if (!r?.ok) return say(j?.message ?? 'No answer from JetLoc. Check your connection and try again.');
+  S.asked = false; sheet.close(); toast('Unlocked.'); if (S.adding) askAdd(S.adding); else refresh(cur());
+}
 function show() { if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const err = m => { const e = $('#err'); e.textContent = m; e.hidden = !m; };
 async function find(form) {
@@ -262,7 +270,7 @@ function sample() { const t = Math.ceil((Date.now() + 2.5 * HOUR) / (5 * MIN)) *
 
 /* ---------- actions ---------- */
 const ACT = {
-  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, refresh: () => refresh(cur(), true), add: () => askAdd(), sample, close: () => sheet.close(),
+  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, refresh: () => { S.asked = false; refresh(cur(), true); }, add: () => askAdd(), sample, close: () => sheet.close(),
   byhand: () => { const f = $('#find'); byHand({ number: f.number.value.toUpperCase(), date: f.date.value }); }, edit: () => byHand(cur()), leg: v => adopt(S.choices[+v]), open: v => { S.id = v; kv.set('last', v); S.tab = 'flight'; S.end = 'dep'; render(); auto(); },
   gloss: (_, b) => { const r = b.closest('.raw'), on = b.getAttribute('aria-pressed') === 'true'; $$('button', r).forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', String(!on)); $(`#${r.id}-g`).textContent = on ? 'Tap any group to see what it means.' : b.dataset.t; },
   remove: () => { const f = cur(); sheet.innerHTML = `<h2>Remove ${esc(f.number)}?</h2><p>This deletes its saved weather, notices and your note from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallyremove">Remove flight</button><button class="link" data-act="close">Keep it</button></div>`; show(); },
@@ -278,14 +286,14 @@ const pick = () => { const n = Date.now(), s = [...S.list].sort((a, b) => F.depT
 const auto = () => { const f = cur(); if (f && document.visibilityState === 'visible' && Date.now() - (f.updated ?? 0) > 10 * MIN) refresh(f); };
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act]?.(b.dataset.v, b); else if (e.target === sheet) sheet.close(); });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); });
-document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'pass') { S.set.pass = t.value; kv.set('settings', S.set); toast('Passcode saved on this phone.'); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); if (e.target.id === 'unlock') unlock(e.target); });
+document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
 let mt; document.addEventListener('input', e => { if (e.target.id === 'memo') { const f = cur(); f.memo = e.target.value; clearTimeout(mt); mt = setTimeout(() => save(f), 400); } });
 addEventListener('online', () => { head(); auto(); }); addEventListener('offline', head); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { tick(); auto(); } else { const f = cur(); if (f) save(f); } });
 let rw = innerWidth, rt; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; clearTimeout(rt); rt = setTimeout(paint, 150); }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { theme(); render(true); });
 
 (async () => {
-  try { [S.table, S.list, S.set] = await Promise.all([F.loadAirports(), DB.all(), kv.get('settings').then(s => ({ ...S.set, ...s }))]); const last = await kv.get('last'); S.id = S.list.some(f => f.id === last && F.arrTime(f) > Date.now()) ? last : pick(); theme(); render(); auto(); setInterval(tick, 20000); setInterval(auto, 60000); }
+  try { [S.table, S.list, S.set] = await Promise.all([F.loadAirports(), DB.all(), kv.get('settings').then(s => ({ ...S.set, ...s, pass: undefined }))]); const last = await kv.get('last'); S.id = S.list.some(f => f.id === last && F.arrTime(f) > Date.now()) ? last : pick(); theme(); render(); auto(); setInterval(tick, 20000); setInterval(auto, 60000); }
   catch (e) { console.error(e); $('#view').innerHTML = '<p class="loading">JetLoc could not open its storage. Private browsing can cause this. Try a normal window.</p>'; }
   if ('serviceWorker' in navigator) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && S.reload) location.reload(); });
     const r = await navigator.serviceWorker.register('/sw.js').catch(() => null); const ready = w => { S.waiting = w; const t = $('#toast'); t.innerHTML = 'A new version is ready. <button data-act="update" style="text-decoration:underline;padding:8px">Reload</button>'; t.style.pointerEvents = 'auto'; t.classList.add('on'); };

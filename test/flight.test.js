@@ -20,13 +20,12 @@ test('AeroDataBox mapping, both date styles', () => {
   assert.equal(f.dep.sched, t(22, 23)); assert.equal(f.arr.sched, t(23, 6)); assert.equal(f.dep.terminal, '8'); assert.equal(f.aircraft.hex, '4076E8'); });
 const call = (qs, env = {}, headers = {}) => onRequestGet({ request: new Request(`https://x.test/api/flight?${qs}`, { headers }), env, waitUntil() {} });
 test('flight endpoint guards', async () => {
-  assert.equal((await call('number=hello&date=2026-12-22')).status, 400); assert.equal((await call('number=BA178&date=nope')).status, 400);
-  assert.equal((await call('number=BA178&date=2026-12-22', { AERODATABOX_KEY: 'k', APP_PASSCODE: 'pw' })).status, 401); assert.equal((await call('number=BA178&date=2026-12-22', { AERODATABOX_KEY: 'k', APP_PASSCODE: 'pw' }, { 'x-jetloc-passcode': 'pwpw' })).status, 401); });
-test('flight endpoint uses key and passcode, and falls back when the schedule fails', async () => {
+  assert.equal((await call('number=hello&date=2026-12-22')).status, 400); assert.equal((await call('number=BA178&date=nope')).status, 400); });
+test('flight endpoint uses key, and falls back when the schedule fails', async () => {
   const real = globalThis.fetch, seen = []; const adb = [{ number: 'BA 178', status: 'Expected', departure: { airport: { icao: 'KJFK' }, scheduledTime: { utc: '2026-12-22 23:00Z' } }, arrival: { airport: { icao: 'EGLL' } } }]; let status = 200;
   globalThis.fetch = async (u, o) => { seen.push([String(u), o?.headers]); return /aerodatabox/.test(u) ? new Response(status === 200 ? JSON.stringify(adb) : null, { status }) : Response.json({ response: { flightroute: { callsign_iata: 'BA178', origin: { icao_code: 'KJFK' }, destination: { icao_code: 'EGLL' } } } }); };
-  try { const env = { AERODATABOX_KEY: 'k', APP_PASSCODE: 'pw' }, h = { 'x-jetloc-passcode': 'pw' }, a = await (await call('number=ba 178&date=2026-12-22', env, h)).json(); assert.equal(a.source, 'aerodatabox'); assert.match(seen[0][0], /\/flights\/Number\/BA178\/2026-12-22/); assert.equal(seen[0][1]['x-rapidapi-key'], 'k');
-    for (status of [204, 429]) assert.equal((await (await call('number=BA178&date=2026-12-22', env, h)).json()).source, 'route'); } finally { globalThis.fetch = real; } });
+  try { const env = { AERODATABOX_KEY: 'k' }, a = await (await call('number=ba 178&date=2026-12-22', env)).json(); assert.equal(a.source, 'aerodatabox'); assert.match(seen[0][0], /\/flights\/Number\/BA178\/2026-12-22/); assert.equal(seen[0][1]['x-rapidapi-key'], 'k');
+    for (status of [204, 429]) assert.equal((await (await call('number=BA178&date=2026-12-22', env)).json()).source, 'route'); } finally { globalThis.fetch = real; } });
 import { atisRunways } from '../public/js/flight.js';
 test('runways from D-ATIS', () => {
   const j = 'JFK ATIS INFO T 1951Z. 17006KT 10SM. APPROACH IN USE RNAV GPS Z RY 13L, RNAV GPS X RY 22L. DEPG RY 13R. NOTAMS, .. TWY B CLSD. APPROACH LGTS RY 04R OTS.';
