@@ -29,11 +29,26 @@ On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CAN
 | --- | --- | --- |
 | `AERODATABOX_KEY` | Optional, paid | Without it, lookups give only the route |
 | `AERODATABOX_PROVIDER` | If you used API.Market | `rapidapi` (default) or `apimarket` |
-| `APP_PASSCODE` | Recommended | Stops strangers spending your quota. Enter the same code in JetLoc's settings |
+| `ACCESS_CODES` | Yes | Who may open the site. See below |
 | `FLYITALYADSB_KEY` | For live positions | Free key from [FlyItalyADSB](https://flyitalyadsb.com/data/api/). Without it, only adsb.lol is tried, and it often refuses Cloudflare |
 | `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET` | Optional | Automatic NOTAMs. This adapter is untested |
 
 4. Open the site on your phone and choose Add to Home Screen. Open it once from there while online.
+
+## Who can open it
+
+Every page, file and API route is locked, on production and on previews. `ACCESS_CODES` lists one code per person, separated by commas or new lines:
+
+```
+Lydia: a-long-random-code, Sam: a-different-long-code
+```
+
+- Codes need at least 12 characters and cannot contain a comma. Shorter ones are ignored. Use a password manager to make them.
+- Set the secret for both Production and Preview. With no usable codes the site is closed to everyone.
+- Each person enters their code once on each device. To remove someone, delete their entry. Changes need a redeploy to apply.
+- A removed person keeps what is already saved on their phone, but can fetch nothing new.
+- Deployments made before the lock existed stay open at their own `<hash>.jetloc.pages.dev` addresses. In the Pages project, turn on Settings, General, Enable access policy to close them.
+- Under Settings, Runtime, choose Fail closed, so the lock still holds if the daily free allowance runs out.
 
 ## How it fits together
 
@@ -42,6 +57,7 @@ On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CAN
 - `public/js/flight.js`, `geo.js`: runways, winds, sun, landmarks and margin notes
 - `public/js/sketch.js`: ink lines and watercolour
 - `public/js/app.js`: pages and interaction
+- `functions/_middleware.js`, `_access.js`: the lock
 - `functions/api/`: small proxies that hide keys and cache answers
 - `scripts/build-data.mjs`: rebuilds the offline airport database and coastline
 
