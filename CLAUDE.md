@@ -20,6 +20,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 - No framework, bundler or runtime dependencies. `public/` is served as is, as ES modules. Keep it that way unless the user agrees otherwise.
 - `public/js/wx.js`, `notam.js`: METAR, TAF and NOTAM decoding. Runs on the device from raw text; proxies must return raw reports, not decoded ones.
+- `public/js/flighty.js`: reads a pasted Flighty message into flights. No DOM or network.
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
 - `functions/api/`: Cloudflare Pages Functions that proxy upstream sources, hide keys and cache. Shared helpers are in `functions/_lib.js`.
@@ -44,12 +45,15 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 ## Decisions already made
 
 - No "when to leave for the airport" feature. The user dropped it.
-- Schedules come from AeroDataBox. The free quota is small, so automatic repeat lookups happen only within 30 hours of departure, at most every 40 minutes.
+- No paid or subscription API services, ever. The user will not pay for one, so do not suggest one or build a feature that needs one. Free, keyless sources are fine.
+- AeroDataBox counts as paid, so the user has no key and will not get one. Its code in `functions/api/flight.js` is dormant; without a key, lookups give only the route.
+- Times come from Flighty: the user pastes the message Flighty makes when a flight is shared, and `flighty.js` reads it on the device. Typing them by hand is the fallback.
 - NOTAMs are pasted in. The FAA search site blocks automated requests; do not try to get around it.
 
 ## Status and known limits
 
-- AeroDataBox is tested only against mocked responses, not yet with a real key.
+- The Flighty format is known from one on-time example. How Flighty words delays, and whether it then shows the old or the new time, is unknown; the shown time is stored as the scheduled one and the status is quoted as written.
+- AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
 - adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.
 - Not yet tested on a real iPhone, including GPS.
