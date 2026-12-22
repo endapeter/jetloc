@@ -2,8 +2,9 @@
 AERODATABOX_KEY=
 # "rapidapi" or "apimarket", depending on where you subscribed
 AERODATABOX_PROVIDER=rapidapi
-# Optional: require this passcode for flight lookups, so strangers cannot spend your quota
-APP_PASSCODE=
+# Who may open JetLoc, one code each, at least 12 characters: Lydia: long-code, Sam: another-code
+# Leave blank locally to keep localhost open. A deployed site with no codes stays closed.
+ACCESS_CODES=
 # Optional: FAA NOTAM API credentials. Untested until you have access.
 FAA_CLIENT_ID=
 FAA_CLIENT_SECRET=

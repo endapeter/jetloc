@@ -23,11 +23,13 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/flighty.js`: reads a pasted Flighty message into flights. No DOM or network.
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
+- `functions/_middleware.js`, `_access.js`: the access lock. It runs before every file and API route. Codes come from `ACCESS_CODES` and are swapped for a signed cookie; with no codes, a deployed site is closed and localhost is open.
 - `functions/api/`: Cloudflare Pages Functions that proxy upstream sources, hide keys and cache. Shared helpers are in `functions/_lib.js`.
 - Flights and everything fetched for them live only in IndexedDB on the device. `/api/` answers are deliberately not cached by the service worker.
 
 ## Rules
 
+- Only people with a code may open the site. Never add a path to the open list in `_middleware.js` unless it holds nothing private.
 - Everything must work offline with saved data. A failed fetch keeps the saved copy and never blanks it.
 - Escape all upstream and user text with `esc()` before putting it in HTML.
 - Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
@@ -60,7 +62,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 ## Environment
 
-- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
+- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `ACCESS_CODES`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
 - On Windows, a very long folder path makes Wrangler fail with `SQLITE_CANTOPEN`. Keep the checkout somewhere short.
 - The Claude desktop browser pane blocks service workers on remote HTTPS sites. Test offline behaviour on localhost by stopping the server and reloading, or in a real browser.
 - When probing for offline behaviour, fetch with `cache: 'no-store'`; API answers carry short browser cache lifetimes.
