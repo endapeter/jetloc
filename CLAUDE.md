@@ -14,7 +14,7 @@ Offline-first flight companion PWA for avgeeks. Used mainly on an iPhone, instal
 1. Run `npm run build` after any change in `public/`, and commit the changed `public/sw.js`. The service worker serves cached files first, so an unstamped change will not show up locally.
 2. Run `npm test`.
 
-Pushing to `main` deploys to production through Cloudflare Pages in about a minute. There is no staging step, so push to `main` only when the user asks. The repository is public: never commit keys.
+Pushing to `main` deploys to production through Cloudflare Pages in about a minute. Push to `main` only when the user asks. Other branches get a preview, behind the same access lock, at `https://<branch>.jetloc.pages.dev`, with slashes in the branch name turned into hyphens; use it to check a change on Cloudflare first. The repository is public: never commit keys.
 
 ## Architecture
 
@@ -57,12 +57,12 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - The Flighty format is known from one on-time example. How Flighty words delays, and whether it then shows the old or the new time, is unknown; the shown time is stored as the scheduled one and the status is quoted as written.
 - AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
-- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production though they work locally.
+- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.
 - Not yet tested on a real iPhone, including GPS.
 
 ## Environment
 
-- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `ACCESS_CODES`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
+- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `ACCESS_CODES`, `FLYITALYADSB_KEY`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). On Cloudflare they are set in the dashboard, separately for Preview and Production, and need a redeploy to apply.
 - On Windows, a very long folder path makes Wrangler fail with `SQLITE_CANTOPEN`. Keep the checkout somewhere short.
 - The Claude desktop browser pane blocks service workers on remote HTTPS sites. Test offline behaviour on localhost by stopping the server and reloading, or in a real browser.
 - When probing for offline behaviour, fetch with `cache: 'no-store'`; API answers carry short browser cache lifetimes.

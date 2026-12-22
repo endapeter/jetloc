@@ -30,6 +30,7 @@ On Windows, a very long folder path can stop Wrangler from starting (`SQLITE_CAN
 | `AERODATABOX_KEY` | Optional, paid | Without it, lookups give only the route |
 | `AERODATABOX_PROVIDER` | If you used API.Market | `rapidapi` (default) or `apimarket` |
 | `ACCESS_CODES` | Yes | Who may open the site. See below |
+| `FLYITALYADSB_KEY` | For live positions | Free key from [FlyItalyADSB](https://flyitalyadsb.com/data/api/). Without it, only adsb.lol is tried, and it often refuses Cloudflare |
 | `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET` | Optional | Automatic NOTAMs. This adapter is untested |
 
 4. Open the site on your phone and choose Add to Home Screen. Open it once from there while online.
@@ -64,4 +65,4 @@ Flights are stored only in the browser on your device.
 
 ## Data
 
-NOAA Aviation Weather Center, AeroDataBox, adsbdb, adsb.lol, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.
+NOAA Aviation Weather Center, AeroDataBox, adsbdb, FlyItalyADSB (CC BY-SA 4.0), adsb.lol, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.
