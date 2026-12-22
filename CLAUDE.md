@@ -1,0 +1,62 @@
+# JetLoc
+
+Offline-first flight companion PWA for avgeeks. Used mainly on an iPhone, installed to the home screen. Live at https://jetloc.pages.dev.
+
+## Commands
+
+- `npm run dev`: Wrangler Pages dev server on http://localhost:8788
+- `npm test`: all tests. One file: `node --test test/decoders.test.js`
+- `npm run build`: restamps `public/sw.js` with the file list and a content hash
+- `npm run build:data` / `build:icons`: regenerate airport data, coastline and icons (rarely needed)
+
+## Before committing
+
+1. Run `npm run build` after any change in `public/`, and commit the changed `public/sw.js`. The service worker serves cached files first, so an unstamped change will not show up locally.
+2. Run `npm test`.
+
+Pushing to `main` deploys to production through Cloudflare Pages in about a minute. There is no staging step, so push to `main` only when the user asks. The repository is public: never commit keys.
+
+## Architecture
+
+- No framework, bundler or runtime dependencies. `public/` is served as is, as ES modules. Keep it that way unless the user agrees otherwise.
+- `public/js/wx.js`, `notam.js`: METAR, TAF and NOTAM decoding. Runs on the device from raw text; proxies must return raw reports, not decoded ones.
+- `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
+- `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
+- `functions/api/`: Cloudflare Pages Functions that proxy upstream sources, hide keys and cache. Shared helpers are in `functions/_lib.js`.
+- Flights and everything fetched for them live only in IndexedDB on the device. `/api/` answers are deliberately not cached by the service worker.
+
+## Rules
+
+- Everything must work offline with saved data. A failed fetch keeps the saved copy and never blanks it.
+- Escape all upstream and user text with `esc()` before putting it in HTML.
+- Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
+- A new outside host in the browser needs adding to the CSP in `public/_headers`. Prefer a proxy in `functions/api/`.
+- Do not invent data. Label estimates (likely runway, ride hint) as estimates, and say when a source is missing or old.
+- GPS position stays on the device.
+
+## Design
+
+- "Navigator's sketchbook": warm paper by day, indigo paper by night, ink lines, watercolour washes. No cards, gradients or generic dashboard styling.
+- Fonts, all self-hosted: IM Fell English for headings and figures, Alegreya for body, Kalam for handwritten notes, Courier Prime for raw reports.
+- Phone first: check at 390 px wide, in day and night themes, with touch targets of at least 44 px and no sideways scrolling.
+- Copy is plain, warm and short, in British spelling.
+
+## Decisions already made
+
+- No "when to leave for the airport" feature. The user dropped it.
+- Schedules come from AeroDataBox. The free quota is small, so automatic repeat lookups happen only within 30 hours of departure, at most every 40 minutes.
+- NOTAMs are pasted in. The FAA search site blocks automated requests; do not try to get around it.
+
+## Status and known limits
+
+- AeroDataBox is tested only against mocked responses, not yet with a real key.
+- `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
+- adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production though they work locally.
+- Not yet tested on a real iPhone, including GPS.
+
+## Environment
+
+- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
+- On Windows, a very long folder path makes Wrangler fail with `SQLITE_CANTOPEN`. Keep the checkout somewhere short.
+- The Claude desktop browser pane blocks service workers on remote HTTPS sites. Test offline behaviour on localhost by stopping the server and reloading, or in a real browser.
+- When probing for offline behaviour, fetch with `cache: 'no-store'`; API answers carry short browser cache lifetimes.
