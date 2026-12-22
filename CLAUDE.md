@@ -14,7 +14,7 @@ Offline-first flight companion PWA for avgeeks. Used mainly on an iPhone, instal
 1. Run `npm run build` after any change in `public/`, and commit the changed `public/sw.js`. The service worker serves cached files first, so an unstamped change will not show up locally.
 2. Run `npm test`.
 
-Pushing to `main` deploys to production through Cloudflare Pages in about a minute. There is no staging step, so push to `main` only when the user asks. The repository is public: never commit keys.
+Pushing to `main` deploys to production through Cloudflare Pages in about a minute. Push to `main` only when the user asks. Other branches get a public preview at `https://<branch>.jetloc.pages.dev`, with slashes in the branch name turned into hyphens; use it to check a change on Cloudflare first. The repository is public: never commit keys.
 
 ## Architecture
 
@@ -56,7 +56,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 ## Environment
 
-- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FLYITALYADSB_KEY`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). In production they are set in the Cloudflare dashboard and need a redeploy to apply.
+- Secrets: `AERODATABOX_KEY`, `AERODATABOX_PROVIDER` (`rapidapi` or `apimarket`), `APP_PASSCODE`, `FLYITALYADSB_KEY`, `FAA_CLIENT_ID`, `FAA_CLIENT_SECRET`. Locally they go in `.dev.vars` (ignored by Git; see `.dev.vars.example`). On Cloudflare they are set in the dashboard, separately for Preview and Production, and need a redeploy to apply.
 - On Windows, a very long folder path makes Wrangler fail with `SQLITE_CANTOPEN`. Keep the checkout somewhere short.
 - The Claude desktop browser pane blocks service workers on remote HTTPS sites. Test offline behaviour on localhost by stopping the server and reloading, or in a real browser.
 - When probing for offline behaviour, fetch with `cache: 'no-store'`; API answers carry short browser cache lifetimes.
