@@ -7,6 +7,7 @@ Offline-first flight companion PWA for avgeeks. Used mainly on an iPhone, instal
 - `npm run dev`: Wrangler Pages dev server on http://localhost:8788
 - `npm test`: all tests. One file: `node --test test/decoders.test.js`
 - `npm run build`: restamps `public/sw.js` with the file list and a content hash
+- `npm run build:layouts`: rebuilds every airport map (several GB of downloads the first time, then cached in `.cache/`). Run `npm run build` after it
 - `npm run build:data` / `build:icons`: regenerate airport data, coastline and icons (rarely needed)
 
 ## Before committing
@@ -22,6 +23,8 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/wx.js`, `notam.js`: METAR, TAF and NOTAM decoding. Runs on the device from raw text; proxies must return raw reports, not decoded ones.
 - `public/js/flighty.js`: reads a pasted Flighty message into flights. No DOM or network.
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
+- `public/js/taxi.js`: reads an airport map, finds the gate and works out the likely taxi route. No DOM or network.
+- `public/data/layouts/`: one map per airport, built by `scripts/build-layouts.mjs` from Overture Maps and listed in `layouts.json`. Left out of the service worker's file list; `airportMap()` in `app.js` fetches the two a flight needs and keeps them in IndexedDB.
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
 - `functions/_middleware.js`, `_access.js`: the access lock. It runs before every file and API route. Codes come from `ACCESS_CODES` and are swapped for a signed cookie; with no codes, a deployed site is closed and localhost is open.
 - `functions/api/`: Cloudflare Pages Functions that proxy upstream sources, hide keys and cache. Shared helpers are in `functions/_lib.js`.
@@ -34,7 +37,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - Escape all upstream and user text with `esc()` before putting it in HTML.
 - Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
 - A new outside host in the browser needs adding to the CSP in `public/_headers`. Prefer a proxy in `functions/api/`.
-- Do not invent data. Label estimates (likely runway, ride hint) as estimates, and say when a source is missing or old.
+- Do not invent data. Label estimates (likely runway, taxi route, ride hint) as estimates, and say when a source is missing or old.
 - GPS position stays on the device.
 
 ## Design
@@ -50,11 +53,14 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - No paid or subscription API services, ever. The user will not pay for one, so do not suggest one or build a feature that needs one. Free, keyless sources are fine.
 - AeroDataBox counts as paid, so the user has no key and will not get one. Its code in `functions/api/flight.js` is dormant; without a key, lookups give only the route.
 - Times come from Flighty: the user pastes the message Flighty makes when a flight is shared, and `flighty.js` reads it on the device. Typing them by hand is the fallback.
+- Airport maps are prebuilt files, not live Overpass queries: the public Overpass server discourages use as an app's backend.
+- No ATC audio or LiveATC link. The user turned it down.
 - NOTAMs are pasted in. The FAA search site blocks automated requests; do not try to get around it.
 
 ## Status and known limits
 
 - The Flighty format is known from one on-time example. How Flighty words delays, and whether it then shows the old or the new time, is unknown; the shown time is stored as the scheduled one and the status is quoted as written.
+- Taxi routes are the shortest sensible way over mapped taxiways. They know nothing of an airport's one-way or standard routes, and have not been compared with real taxi tracks. Stands and holding points are not in the data, and some terminals are missing, such as Heathrow's main Terminal 5 building.
 - AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
 - adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.

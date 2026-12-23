@@ -1,0 +1,9 @@
+Airport maps (layouts.json and the layouts folder)
+
+Contains information from OpenStreetMap, © OpenStreetMap contributors, made available under the
+Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+Obtained through the Overture Maps Foundation, https://overturemaps.org, base and buildings themes.
+Some building outlines may come from other sources that Overture combines with OpenStreetMap.
+
+These files are an adapted database and are offered under the same licence.
+They are produced by scripts/build-layouts.mjs in this repository.

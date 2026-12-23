@@ -55,14 +55,16 @@ Lydia: a-long-random-code, Sam: a-different-long-code
 - `public/js/wx.js`, `notam.js`: METAR, TAF and NOTAM decoding, all on the device
 - `public/js/flighty.js`: reads pasted Flighty messages
 - `public/js/flight.js`, `geo.js`: runways, winds, sun, landmarks and margin notes
+- `public/js/taxi.js`: airport maps, gate lookup and likely taxi routes
 - `public/js/sketch.js`: ink lines and watercolour
 - `public/js/app.js`: pages and interaction
 - `functions/_middleware.js`, `_access.js`: the lock
 - `functions/api/`: small proxies that hide keys and cache answers
 - `scripts/build-data.mjs`: rebuilds the offline airport database and coastline
+- `scripts/build-layouts.mjs`: rebuilds the airport maps from the newest Overture Maps release. The first run downloads several gigabytes and takes about five minutes
 
 Flights are stored only in the browser on your device.
 
 ## Data
 
-NOAA Aviation Weather Center, AeroDataBox, adsbdb, FlyItalyADSB (CC BY-SA 4.0), adsb.lol, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.
+NOAA Aviation Weather Center, AeroDataBox, adsbdb, FlyItalyADSB (CC BY-SA 4.0), adsb.lol, airport-data.com, atis.info, FAA NAS Status, Open-Meteo (free for non-commercial use), OurAirports, Natural Earth. Airport maps are © OpenStreetMap contributors under the ODbL, through Overture Maps; see `public/data/LICENSE-maps.txt`. Fonts are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.

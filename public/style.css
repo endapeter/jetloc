@@ -51,6 +51,9 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;c
 .strip{overflow-x:auto;margin:14px -20px 0;padding:0 20px 4px;scrollbar-width:none}.strip svg{height:118px}.strip text,.fig text{font:14.5px Text;fill:var(--ink)}.fig{width:100%;height:auto;margin-top:12px}.fig text.s{fill:var(--soft)}
 .tafrow{display:grid;grid-template-columns:104px 1fr;gap:12px;padding:9px 0;font-size:17px;line-height:1.35}.tafrow b{font-weight:500}
 table{border-collapse:collapse;width:100%;font-size:17px;margin-top:8px}td,th{text-align:left;padding:7px 10px 7px 0;font-weight:400;vertical-align:top}th{color:var(--soft);font-size:15.5px}td:last-child,th:last-child{padding-right:0}
+/* airport */
+.small-pick{gap:22px;margin:6px 0 0}.small-pick button{font-size:20px}h2.tight{margin-top:18px}.map.field{height:min(104vw,480px)}.map text.on{fill:var(--red)}.map text.sb{font:15px Text;stroke-width:3px}
+.ends-pick{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:12px}.ends-pick button{font:22px/1.1 Fell;min-width:62px;min-height:52px;padding:4px 10px;text-align:center;border-bottom:2px solid var(--rule)}.ends-pick small{display:block;font:15px/1.2 Text;color:var(--soft)}.ends-pick [aria-pressed=true]{color:var(--red);border-color:var(--red)}
 /* notices */
 textarea,input,select{width:100%;min-height:48px;background:var(--leaf);border:7px solid transparent;border-image:var(--box) 14/9px stretch;padding:4px 6px;border-radius:0;font-size:18px}textarea{font:16px/1.5 Tele,monospace;min-height:130px;resize:vertical;display:block}
 .notice{padding:14px 0 10px}.notice h4{font:500 20px/1.25 Text;margin:0}.notice .hd{display:grid;grid-template-columns:26px 1fr;gap:8px}.notice .hd svg{width:22px;height:22px;margin-top:3px}.notice .bd{margin-left:34px}.quiet{opacity:.68}
