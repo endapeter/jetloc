@@ -7,6 +7,16 @@ export function along(p, q, f) {
   const x = A * Math.cos(a) * Math.cos(b) + B * Math.cos(c) * Math.cos(d), y = A * Math.cos(a) * Math.sin(b) + B * Math.cos(c) * Math.sin(d), z = A * Math.sin(a) + B * Math.sin(c);
   return [Math.atan2(z, Math.hypot(x, y)) * D, Math.atan2(y, x) * D];
 }
+/** The point a given distance away on a given bearing. */
+export function offset([a, b], brg, km) {
+  const w = km / KM, t = brg * R, l = Math.asin(Math.sin(a * R) * Math.cos(w) + Math.cos(a * R) * Math.sin(w) * Math.cos(t));
+  return [l * D, ((b + Math.atan2(Math.sin(t) * Math.sin(w) * Math.cos(a * R), Math.cos(w) - Math.sin(a * R) * Math.sin(l)) * D) % 360 + 540) % 360 - 180];
+}
+/** Where a point lies relative to the great circle from p to q: km along it, and km off it (right is positive). */
+export function abeam(p, q, x) {
+  const d = distance(p, x) / KM, t = (bearing(p, x) - bearing(p, q)) * R, off = Math.asin(Math.sin(d) * Math.sin(t));
+  return { along: Math.atan2(Math.sin(d) * Math.cos(t), Math.cos(d)) * KM, off: off * KM };
+}
 /** Sub-solar point, good to about a quarter of a degree. */
 export function subsolar(t) {
   const n = t / 864e5 + 2440587.5 - 2451545, L = (280.46 + 0.9856474 * n) % 360, g = (357.528 + 0.9856003 * n) * R;

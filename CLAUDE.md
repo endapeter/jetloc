@@ -8,6 +8,7 @@ Offline-first flight companion PWA for avgeeks. Used mainly on an iPhone, instal
 - `npm test`: all tests. One file: `node --test test/decoders.test.js`
 - `npm run build`: restamps `public/sw.js` with the file list and a content hash
 - `npm run build:layouts`: rebuilds every airport map (several GB of downloads the first time, then cached in `.cache/`). Run `npm run build` after it
+- `npm run build:sights`: rebuilds the list of cities, mountains, islands, lakes and seas from Natural Earth. Run `npm run build` after it
 - `npm run build:data` / `build:icons`: regenerate airport data, coastline and icons (rarely needed)
 
 ## Before committing
@@ -24,6 +25,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/flighty.js`: reads a pasted Flighty message into flights. No DOM or network.
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
 - `public/js/taxi.js`: reads an airport map, finds the gate and works out the likely taxi route. No DOM or network.
+- `public/js/window.js`: what a seat can see: reads the seat, works out its side, the sun on each side and the sights that pass. No DOM or network. Its data, `public/data/sights.json`, is saved for offline by the service worker.
 - `public/data/layouts/`: one map per airport, built by `scripts/build-layouts.mjs` from Overture Maps and listed in `layouts.json`. Left out of the service worker's file list; `airportMap()` in `app.js` fetches the two a flight needs and keeps them in IndexedDB.
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
 - `functions/_middleware.js`, `_access.js`: the access lock. It runs before every file and API route. Codes come from `ACCESS_CODES` and are swapped for a signed cookie; with no codes, a deployed site is closed and localhost is open.
@@ -37,7 +39,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - Escape all upstream and user text with `esc()` before putting it in HTML.
 - Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
 - A new outside host in the browser needs adding to the CSP in `public/_headers`. Prefer a proxy in `functions/api/`.
-- Do not invent data. Label estimates (likely runway, taxi route, ride hint) as estimates, and say when a source is missing or old.
+- Do not invent data. Label estimates (likely runway, taxi route, window sights, ride hint) as estimates, and say when a source is missing or old.
 - GPS position stays on the device.
 
 ## Design
@@ -61,6 +63,8 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 
 - The Flighty format is known from one on-time example. How Flighty words delays, and whether it then shows the old or the new time, is unknown; the shown time is stored as the scheduled one and the status is quoted as written.
 - Taxi routes are the shortest sensible way over mapped taxiways. They know nothing of an airport's one-way or standard routes, and have not been compared with real taxi tracks. Stands and holding points are not in the data, and some terminals are missing, such as Heathrow's main Terminal 5 building.
+- Window sights follow the shortest path, not the filed route, and assume a plain 200 km climb and descent. The times and the side of close sights have not been compared with a real flight.
+- A seat letter from D to G is only placed when the aircraft type is known. Flighty messages do not give the type, so the app then asks for the side.
 - AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
 - adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.

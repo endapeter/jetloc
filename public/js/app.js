@@ -4,6 +4,7 @@ import * as W from './wx.js';
 import { parseNotams, CAT_LABEL } from './notam.js';
 import { parseFlighty } from './flighty.js';
 import { readMap, pickGate, knownGate, closedTaxiways, taxiRoute } from './taxi.js';
+import { readSeat, seatSide, sunBySide, sights } from './window.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf } from './geo.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
@@ -111,8 +112,9 @@ const night = () => document.documentElement.dataset.theme === 'night';
 function sideBlock(s, a, label) { const t = s.revised ?? s.sched, late = s.revised && Math.abs(s.revised - s.sched) >= 3 * MIN; return `<div><div class="soft small">${label}, ${esc(day(t, a.tz))}</div><div class="clock num">${time(t, a.tz)}</div>${late ? `<div class="was num">${time(s.sched, a.tz)}</div>` : ''}<div class="small soft num">${zulu(t)}</div></div>`; }
 function flightyLine(f) { if (f.source !== 'flighty') return ''; const { dep, arr, link } = f.flighty, said = [...new Set([dep, arr].filter(Boolean))].map(x => `“${x}”`).join(', then ');
   return `<p class="soft small" style="text-align:center">Times from Flighty, imported ${ago(f.imported)}${said ? `, when it said ${esc(said)}` : ''}. Import it again if they change.${link ? `<br><a class="link" href="${esc(link)}" target="_blank" rel="noopener">Live updates on Flighty</a>` : ''}</p>`; }
+function marginHTML(f) { const [d, a] = ends(f), notes = F.marginNotes(f, d, a, Date.now(), { dur, side: seatSide(f).side }); return `${notes.length ? `<ul class="notes">${notes.map((n, i) => `<li>${dab(LV[n.level], f.id + i)}${n.tab ? `<button data-act="tab" data-v="${n.tab}">${esc(n.text)}</button>` : `<p>${esc(n.text)}</p>`}</li>`).join('')}</ul>` : `<p class="soft">${f.updated ? 'Nothing stands out. A quiet one.' : 'Notes appear here once the weather has been fetched.'}</p>`}`; }
 function viewFlight(f) {
-  const [d, a] = ends(f), now = Date.now(), notes = F.marginNotes(f, d, a, now, { dur }), km = distance(d.pos, a.pos), dt = F.depTime(f), at = F.arrTime(f), diff = F.offsetHours(at, a.tz) - F.offsetHours(dt, d.tz), P = f.plane, info = P?.info, live = P?.live;
+  const [d, a] = ends(f), now = Date.now(), km = distance(d.pos, a.pos), dt = F.depTime(f), at = F.arrTime(f), diff = F.offsetHours(at, a.tz) - F.offsetHours(dt, d.tz), P = f.plane, info = P?.info, live = P?.live;
   const facts = [['Terminal', f.dep.terminal], ['Gate', knownGate(f.dep.gate)], ['Check-in', f.dep.desk], ['Arrives at', f.arr.terminal && `Terminal ${f.arr.terminal}`], ['Arrival gate', knownGate(f.arr.gate)], ['Bags', f.arr.belt && `Belt ${f.arr.belt}`], ['Duration', dur(at - dt)], ['Distance', dist(km)], ['Clock change', diff ? `${diff > 0 ? '+' : '−'}${Math.abs(diff)} h` : 'None']].filter(x => x[1]);
   const model = info?.type ?? f.aircraft?.model, reg = f.aircraft?.reg ?? info?.reg ?? live?.reg;
   const fresh = live && Date.now() - live.seen < 20 * MIN, near = live && nearest([live.lat, live.lon]), home = live && near && (near.a === d || near.a === a) && near.km < 8;
@@ -124,10 +126,10 @@ function viewFlight(f) {
   ${f.status && f.status !== 'Unknown' ? `<p class="soft small" style="text-align:center">Airline status: ${esc(STATUS[f.status] ?? f.status)}</p>` : ''}
   ${flightyLine(f)}
   <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${esc(v)}</dd></div>`).join('')}</dl>
-  ${rule('n' + f.id)}<h2>In the margin</h2>${notes.length ? `<ul class="notes">${notes.map((n, i) => `<li>${dab(LV[n.level], f.id + i)}${n.tab ? `<button data-act="tab" data-v="${n.tab}">${esc(n.text)}</button>` : `<p>${esc(n.text)}</p>`}</li>`).join('')}</ul>` : `<p class="soft">${f.updated ? 'Nothing stands out. A quiet one.' : 'Notes appear here once the weather has been fetched.'}</p>`}
+  ${rule('n' + f.id)}<h2>In the margin</h2><div id="margin">${marginHTML(f)}</div>
   ${rule('p' + f.id)}<h2>The aircraft</h2>${model || reg ? `${info?.photo ? `<img class="photo" src="${esc(info.photo)}" alt="Photo of ${esc(reg)}" loading="lazy">` : ''}<p class="lede">${esc(model ?? 'Type not known yet')}${reg ? `, registered ${esc(reg)}` : ''}</p>${info?.owner ? `<p class="soft">Operated by ${esc(info.owner)}. Mode S ${esc(info.hex)}.${info.photo ? ' Photo from airport-data.com.' : ''}</p>` : ''}` : '<p class="soft">No aircraft assigned yet. Airlines often confirm the exact airframe only in the last day or so.</p>'}
   ${live ? `<p>${fresh ? 'Right now it is' : `${ago(live.seen)[0].toUpperCase()}${ago(live.seen).slice(1)} it was`} ${live.alt === 'ground' ? 'on the ground' : live.alt == null && live.gs == null ? 'in range' : `flying at ${[live.alt != null && `${Number(live.alt).toLocaleString('en-US')} ft`, live.gs != null && `${Math.round(live.gs)} kt`].filter(Boolean).join(', ')}`}${near ? `${home ? ' at ' : ', nearest airport '}${esc(near.a.city)} (${near.a.iata})` : ''}${live.callsign ? `, as ${esc(live.callsign)}` : ''}.</p>` : P?.reachable && reg ? '<p class="soft">It is not showing on ADS-B at the moment: parked, or out of receiver range.</p>' : P?.reachable === false ? '<p class="soft">The live position services did not answer last time. Refresh to try again.</p>' : ''}
-  ${rule('e' + f.id)}<h2>Your note</h2><label><span>Seat, spotting plans, anything</span><textarea id="memo" style="font:300 18px/1.45 Hand">${esc(f.memo)}</textarea></label>
+  ${rule('e' + f.id)}<h2>Your seat and notes</h2>${seatField(f)}<p class="soft" id="seatline">${seatLine(f)}</p><button class="link" data-act="tab" data-v="route">See what’s out of your window</button><label><span>Spotting plans, anything</span><textarea id="memo" style="font:300 18px/1.45 Hand">${esc(f.memo)}</textarea></label>
   <div class="row acts"><button class="btn" data-act="edit">Edit details</button><button class="link" data-act="remove">Remove flight</button></div>`;
 }
 function nearest(p) { let b = null; for (const a of S.table.list) { if (Math.abs(a.pos[0] - p[0]) > 6) continue; const km = distance(p, a.pos); if (!b || km < b.km) b = { a, km }; } return b; }
@@ -268,23 +270,77 @@ function viewNotices(f) {
   ${all.length ? `<div class="row" style="margin-top:14px"><label class="row" style="margin:0;min-height:44px"><input type="checkbox" data-act="showall" ${S.showAll ? 'checked' : ''}> Show minor and inactive</label><button class="link" data-act="clearnotams">Clear all ${all.length}</button></div>${sect(d, 'dep')}${sect(a, 'arr')}${other.length ? `${rule('oth')}<h2>Elsewhere</h2>${other.map(n => noticeHTML({ ...n, active: true })).join('')}` : ''}` : ''}`;
 }
 
+/* ---------- out of the window ---------- */
+const seatField = f => `<label class="seat"><span>Your seat</span><input id="seat" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="14A" value="${esc(f.seat)}"></label>`;
+function seatLine(f) {
+  const s = seatSide(f), typed = String(f.seat ?? '').trim(), on = S.tab === 'route' ? '' : ' on the Route page';
+  if (!s.seat) return typed ? `JetLoc could not read that seat. Try something like 14A, or pick a side${on}.` : s.side ? `Looking out of the ${s.side}-hand side, facing forward.` : `Add your seat, or pick a side${on}, to see what you will pass.`;
+  if (s.side) return `${s.seat} is on the ${s.side}, facing forward.${s.chosen ? '' : ` If that is wrong, pick the other side${on}.`}`;
+  return s.middle ? `${s.seat} should be in the middle of this aircraft, away from the windows. Pick the side you can see out of${on}.` : `${s.seat} could be by the window or in the middle, depending on the aircraft. Pick your side${on}.`;
+}
+const sidePick = f => { const { side } = seatSide(f); return ['left', 'right'].map(x => `<button data-act="side" data-v="${x}" aria-pressed="${side === x}">${x[0].toUpperCase()}${x.slice(1)}</button>`).join(''); };
+/** Times here are guesses, so they are rounded to five minutes. */
+const rough = ms => dur(Math.max(1, Math.round(ms / (5 * MIN))) * 5 * MIN);
+const country = c => { try { return new Intl.DisplayNames(['en-GB'], { type: 'region' }).of(c); } catch { return ''; } };
+function sunHTML(f, side) {
+  const [d, a] = ends(f), s = sunBySide(f, d, a), out = [], lit = x => s.spans.filter(p => p.side === x).map(p => p.from - s.off < 10 * MIN && s.on - p.to < 10 * MIN ? 'for the whole flight' : p.from - s.off < 10 * MIN ? `from takeoff until about ${rough(p.to - s.off)} in` : s.on - p.to < 10 * MIN ? `from about ${rough(p.from - s.off)} in until landing` : `from about ${rough(p.from - s.off)} to ${rough(p.to - s.off)} in`);
+  for (const e of s.events) { const on = /left|right/.test(e.side), lean = e.slant === 'forward' ? ' Look ahead, towards the nose.' : e.slant === 'back' ? ' Look back, towards the tail.' : '';
+    out.push(`<b>${e.kind === 'sunrise' ? 'Sunrise' : 'Sunset'}</b> about ${rough(e.t - s.off)} after takeoff, ${!on ? `almost straight ${e.side}, so no side window gets a good view.` : !side ? `on the ${e.side}.${lean}` : e.side === side ? `on the ${e.side}, which is your side.${lean}` : `on the ${e.side}, across the cabin from you.`}`); }
+  if (side) { const mine = lit(side), other = lit(side === 'left' ? 'right' : 'left'); out.push(mine.length ? `Sun through your windows ${listed(mine)}.` : other.length ? 'The sun stays off your side, which is kinder for photos.' : ''); }
+  else for (const x of ['left', 'right']) { const l = lit(x); if (l.length) out.push(`Sun through the ${x}-hand windows ${listed(l)}.`); }
+  if (s.day < .02) out.push('Dark the whole way.'); else if (!s.spans.length) out.push('While it is up, the sun is too high or too near the nose or tail to shine straight in.');
+  return `<ul class="notes">${out.filter(Boolean).map((t, i) => `<li>${dab(LV[1], `sun${i}${f.id}`)}<p>${t}</p></li>`).join('')}</ul>`;
+}
+let SIGHTS = null;
+/** The list of sights, computed once per flight and side. undefined until the data has been read. */
+function passing(f, side) {
+  if (!SIGHTS || !LAND) return undefined; const { off, on } = F.progress(f, 0), key = [f.id, f.dep.icao, f.arr.icao, off, on, side].join();
+  if (S.seen?.key !== key) { const [d, a] = ends(f); S.seen = { key, list: sights(SIGHTS, LAND.flat, f, d, a, side) }; } return S.seen.list;
+}
+const KINDS = { range: ['mountains', /mount|range|alps|hills|highland|sierra|cordillera/i], desert: ['desert', /desert|erg/i], plateau: ['high ground', /plateau|highland|upland|tableland/i], island: ['island', /island|isla|isle/i], islands: ['islands', /island|archipelago/i] };
+function sightText(x) {
+  if (x.kind === 'coast') return `The coast${x.out ? `, then ${x.name ? `the ${esc(x.name)}` : 'open water'}` : `, back over land${x.name ? ` after the ${esc(x.name)}` : ''}`}`;
+  const [word, has] = KINDS[x.kind] ?? [], far = x.close ? 'almost beneath you, so it may slip to the other side' : x.kind === 'city' || x.kind === 'peak' ? `about ${dist(Math.round(x.km / 10) * 10)} off` : '', long = x.to - x.t >= 25 * MIN ? `for about ${rough(x.to - x.t)}` : '';
+  const more = [x.cc && country(x.cc), x.kind === 'peak' && (S.set.dist === 'km' ? `${x.size.toLocaleString('en-US')} m` : `${Math.round(x.size * 3.28084).toLocaleString('en-US')} ft`), word && !has.test(x.name) && word, x.dark && 'look for its lights', far, long].filter(Boolean).join(', ');
+  return `${esc(x.name)}${more ? `<span class="soft">, ${esc(more)}</span>` : ''}`;
+}
+function sightsHTML(f, side) {
+  if (!side) return ''; const l = passing(f, side); if (l === undefined) return `<p class="soft">${S.noSights ? 'The list of sights could not be loaded. Open JetLoc once with a connection to save it.' : 'Working out what you will pass…'}</p>`;
+  const now = Date.now(), pr = F.progress(f, now), up = pr.phase === 'airborne', soonest = up ? l.find(x => x.t > now) : null;
+  return `${l.length ? `<table class="num sights"><tr><th>Time</th><th>On the ${side}</th></tr>${l.map(x => { const end = Math.max(x.to ?? 0, x.t + 5 * MIN), here = up && x.t <= now && now <= end; return `<tr${up && now > end ? ' class="quiet"' : ''}><td class="nw">${here ? '<b>about now</b>' : x === soonest ? `<b>in ${rough(x.t - now)}</b>` : rough(x.t - pr.off)}</td><td>${sightText(x)}</td></tr>`; }).join('')}</table>` : '<p>Nothing much to pick out on this side: open water, darkness or empty country.</p>'}
+  <p class="soft small">An estimate. ${l.length ? 'Times are after takeoff. ' : ''}It follows the shortest path, but real routes can wander 100 km or more, which moves the times and can swap the side of anything close. Mountains and coasts are left out after dark, and cloud can hide the rest.</p>`;
+}
+const windowHTML = f => { const { side } = seatSide(f); return sunHTML(f, side) + sightsHTML(f, side); };
+const readLand = async () => { if (!LAND) { const r = await fetch('/data/land.json'); if (!r.ok) throw new Error('no coastline'); const l = await r.json(); LAND = l; LAND.flat = l.map(s => { const o = []; for (let i = 0; i < s.length; i += 2) o.push(s[i + 1], s[i]); return o; }); } return LAND; };
+async function loadSights() {
+  if (SIGHTS && LAND) return; S.noSights = false;
+  try { await readLand(); const r = await fetch('/data/sights.json'); if (!r.ok) throw new Error('no sights'); SIGHTS = await r.json(); } catch { S.noSights = true; }
+  const w = $('#window'), f = cur(); if (w && f) w.innerHTML = windowHTML(f);
+}
+/** Redraws only what depends on the seat, so that a tap which ends the typing still lands. */
+function seated(f) {
+  if ($('#seatline')) $('#seatline').textContent = seatLine(f); if ($('#window')) $('#window').innerHTML = windowHTML(f); if ($('#margin')) $('#margin').innerHTML = marginHTML(f);
+  const { side } = seatSide(f); $$('[data-act=side]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === side)));
+}
+
 /* ---------- route page ---------- */
 const RIDE = { smooth: 'Smooth', ripples: 'Some ripples', bumpy: 'Possibly bumpy' };
 function viewRoute(f) {
-  const [d, a] = ends(f), w = F.windsAlong(f, d, a), sg = F.sigmetsOn(f, d, a), lm = F.landmarks(S.table, f, d, a), pr = F.progress(f, 0), S2 = F.sunStory(f, d, a);
+  const [d, a] = ends(f), w = F.windsAlong(f, d, a), sg = F.sigmetsOn(f, d, a), lm = F.landmarks(S.table, f, d, a), pr = F.progress(f, 0);
   let fig = ''; if (w) { const r = rng('wind'), mx = Math.max(40, ...w.pts.map(p => Math.abs(p.tail))), bw = 320 / w.pts.length; fig = `<svg class="fig" viewBox="0 0 330 168" role="img" aria-label="Tailwind and headwind along the route"><path class="ink" d="${line(2, 84, 328, 84, r)}"/>${w.pts.map((p, i) => { const h = p.tail / mx * 58, x = 6 + i * bw, y = h > 0 ? 84 - h : 84; return `<path d="${hatch(x, y, bw - 8, Math.abs(h), r, 5)}" class="ink" style="stroke:${h > 0 ? 'var(--green)' : 'var(--red)'};stroke-width:1.2"/><path d="${box(x, y, bw - 8, Math.abs(h), r, .5)}" class="ink"/><text x="${x + (bw - 8) / 2}" y="${h > 0 ? y - 6 : y - h + 17}" text-anchor="middle">${Math.abs(p.tail)}</text>`; }).join('')}<text class="s" x="2" y="166">${d.iata}</text><text class="s" x="328" y="166" text-anchor="end">${a.iata}</text></svg><p class="soft small"><span style="color:var(--green)">Above the line</span> the wind pushes you along; <span style="color:var(--red)">below</span> it holds you back. Knots at about 34,000 ft.</p>`; }
   return `<h1>Route</h1><div class="map"><canvas id="land"></canvas><svg id="map" role="img" aria-label="Sketch map from ${esc(d.city)} to ${esc(a.city)}"></svg></div><p class="soft small">The shortest path. Your crew will fly something near it. The shaded side is in darkness ${F.progress(f, Date.now()).phase === 'airborne' ? 'now' : 'halfway through the flight'}.</p>
-  ${rule('r0')}<h2>Window seat</h2><p>Your phone’s GPS works in airplane mode. Hold it near a window. Your position stays on this phone.</p><div id="gps">${gpsHTML(f)}</div>
+  ${rule('rw')}<h2>Out of your window</h2><div class="row seatrow">${seatField(f)}<div class="pick" role="group" aria-label="Side of the aircraft">${sidePick(f)}</div></div><p class="soft" id="seatline">${seatLine(f)}</p><div id="window">${windowHTML(f)}</div>
+  ${rule('r0')}<h2>Where you are now</h2><p>Your phone’s GPS works in airplane mode. Hold it near a window. Your position stays on this phone.</p><div id="gps">${gpsHTML(f)}</div>
   ${rule('r1')}<h2>Winds aloft</h2>${w ? `${fig}<h3>How the ride looks</h3><table class="num"><tr><th>Time</th><th>Wind</th><th>Outside</th><th>Ride hint</th></tr>${w.pts.filter(p => p.fr > 0 && p.fr < 1).map(p => `<tr><td class="nw">${dur(p.t - pr.off)}</td><td class="nw">${Math.round(p.dir)}° ${Math.round(p.spd)} kt</td><td>${temp(p.temp)}</td><td>${RIDE[p.ride]}</td></tr>`).join('')}</table><p class="soft small">The hint comes only from how sharply forecast wind changes with height. It cannot see storms or mountain waves. Times are after takeoff.</p>` : `<p class="soft">${F.depTime(f) - Date.now() > 7 * 24 * HOUR ? 'Winds appear a week before departure.' : 'No wind forecast saved yet.'}</p>`}
   ${rule('r2')}<h2>Warnings near your path</h2>${sg.length ? sg.map((s, i) => `<div class="notice"><div class="hd">${dab(s.inTime ? LV[2] : LV[1], s.id)}<h4>${esc(F.hazard(s)[0].toUpperCase() + F.hazard(s).slice(1))}, ${esc((s.area ?? '').replace(/^[A-Z]{4} /, '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()))}</h4></div><div class="bd"><p>${s.crosses ? 'Crosses your path' : `About ${dist(s.near)} from your path`}. ${s.inTime ? 'Still valid when you get there.' : 'Valid only outside your passing time.'}${s.top ? ` Tops near ${Number(s.top).toLocaleString('en-US')} ft.` : ''}</p><p class="soft small">Valid ${zulu(s.from)} to ${zulu(s.to)}</p><details><summary>Original SIGMET</summary><p class="raw tele">${esc(s.raw)}</p></details></div></div>`).join('') : `<p>${f.hazards ? `No SIGMETs within ${dist(250)} of your path as of ${zulu(f.hazards.fetched)}.` : 'Not fetched yet.'}</p><p class="soft small">SIGMETs last only a few hours, so check again before you go.</p>`}
-  ${rule('r3')}<h2>Look out for</h2>${S2.events.length || lm.length ? `<table class="num">${[...S2.events.map(e => [e.t, `${e.kind === 'sunrise' ? 'Sunrise' : 'Sunset'}`, e.side]), ...lm.map(l => [l.t, `${esc(l.a.city)} (${l.a.iata})<span class="soft">, ${l.a.cc}, ${dist(l.km)} off</span>`, l.side])].sort((x, y) => x[0] - y[0]).map(([t, x, s]) => `<tr><td class="nw">${dur(t - pr.off)}</td><td>${x}</td><td>${s}</td></tr>`).join('')}</table><p class="soft small">Times are after takeoff, along the shortest path.</p>` : '<p class="soft">Mostly open water or empty country.</p>'}`;
+  ${rule('r3')}<h2>Airports along the way</h2>${lm.length ? `<table class="num">${lm.map(l => `<tr><td class="nw">${dur(l.t - pr.off)}</td><td>${esc(l.a.city)} (${l.a.iata})<span class="soft">, ${l.a.cc}, ${dist(l.km)} off</span></td><td>${l.side}</td></tr>`).join('')}</table><p class="soft small">Times are after takeoff, along the shortest path.</p>` : '<p class="soft">None close to the path.</p>'}`;
 }
 function gpsHTML(f) { const g = S.gps, [, a] = ends(f); if (!S.watch) return '<button class="btn" data-act="gps">Start GPS</button>'; if (!g) return '<p class="hand">Looking for satellites. This can take a few minutes in flight.</p><button class="link" data-act="gps">Stop GPS</button>'; if (g.err) return `<p class="err">${esc(g.err)}</p><button class="btn" data-act="gps">Close</button>`;
   const p = [g.lat, g.lon], n = nearest(p), s = sun(p, Date.now()); return `<div class="gps num"><div><span class="soft small">Ground speed</span><b>${g.spd == null ? 'n/a' : `${Math.round(g.spd * 1.94384)} kt`}</b></div><div><span class="soft small">Altitude</span><b>${g.alt == null ? 'n/a' : `${Math.round(g.alt * 3.28084 / 100) * 100} ft`}</b></div><div><span class="soft small">Heading</span><b>${g.hdg == null || Number.isNaN(g.hdg) ? 'n/a' : `${Math.round(g.hdg)}°`}</b></div></div><p>${n ? `Nearest airport: ${esc(n.a.city)} (${n.a.iata}), ${dist(n.km)} away${g.hdg != null && !Number.isNaN(g.hdg) ? `, to the ${sideOf(g.hdg, bearing(p, n.a.pos)).replace('ahead', 'front').replace('behind', 'rear')}` : ''}. ` : ''}${dist(distance(p, a.pos))} to ${a.iata}. ${s.alt > 0 ? `Sun ${Math.round(s.alt)}° above the horizon.` : 'The sun is down.'}</p><p class="soft small">Fix from ${ago(g.t)}, accurate to about ${Math.round(g.acc)} m.</p><button class="link" data-act="gps">Stop GPS</button>`; }
 function fade(c, WW, HH) { c.globalAlpha = 1; c.globalCompositeOperation = 'destination-in'; let g = c.createLinearGradient(0, 0, 0, HH); g.addColorStop(0, 'transparent'); g.addColorStop(.1, '#000'); g.addColorStop(.9, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); g = c.createLinearGradient(0, 0, WW, 0); g.addColorStop(0, 'transparent'); g.addColorStop(.06, '#000'); g.addColorStop(.94, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); }
 let LAND = null;
 async function drawMap(f) {
-  const el = $('#map'), cv = $('#land'); if (!el) return; LAND ??= await (await fetch('/data/land.json')).json(); if (!el.isConnected) return;
+  const el = $('#map'), cv = $('#land'); if (!el) return; await readLand(); if (!el.isConnected) return;
   const [d, a] = ends(f), mid = along(d.pos, a.pos, .5), pj = projector(mid), [c, WW, HH] = fit(cv), pts = Array.from({ length: 41 }, (_, i) => pj(along(d.pos, a.pos, i / 40))), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const sx = Math.max(...xs) - Math.min(...xs), sy = Math.max(...ys) - Math.min(...ys), k = Math.min((WW - 84) / Math.max(sx, .004), (HH - 110) / Math.max(sy, .004)), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2, X = p => { const q = pj(p); return [WW / 2 + (q[0] - cx) * k, HH / 2 + (q[1] - cy) * k]; };
   const css = getComputedStyle(document.documentElement), v = n => css.getPropertyValue(n).trim(), r = rng(f.id + 'map'), nite = night(), anti = [-mid[0], (mid[1] + 360) % 360 - 180];
@@ -319,7 +375,7 @@ function viewLog() {
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
   ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div>
   <h3>Backup</h3><p class="soft">Flights are stored only on this phone.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
-  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines: Natural Earth.</p>`;
+  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines, cities and sights: Natural Earth.</p>`;
 }
 const dayYear = (t, tz) => F.dayOf(t, tz).slice(0, 4);
 const choice = (l, k, o) => `<label><span>${l}</span><select data-set="${k}">${o.map(([v, t]) => `<option value="${v}" ${S.set[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
@@ -328,21 +384,21 @@ function viewWelcome() { return `<div class="welcome"><h1>A sketchbook for the f
 
 /* ---------- render ---------- */
 function render(keep = false) {
-  const f = cur(), v = $('#view'), y = scrollY, memo = $('#memo'), typing = memo && document.activeElement === memo ? [memo.value, memo.selectionStart] : null, paste = $('#paste')?.value, open = keep ? $$('details', v).map(d => d.open) : [];
+  const f = cur(), v = $('#view'), y = scrollY, field = document.activeElement?.matches('#memo, #seat') ? document.activeElement : null, typing = field && [`#${field.id}`, field.value, field.selectionStart], paste = $('#paste')?.value, open = keep ? $$('details', v).map(d => d.open) : [];
   if (!f && S.tab !== 'log') S.tab = 'flight'; head(); tabs();
   // A page that fails must say so. Leaving the old one up under a new tab looks like a dead button.
   let html; try { html = !S.list.length ? viewWelcome() : S.tab === 'log' || !f ? viewLog() : { flight: viewFlight, weather: viewWeather, airport: viewAirport, notices: viewNotices, route: viewRoute }[S.tab](f); } catch (e) { console.error(e); html = '<h1>Sorry</h1><p>JetLoc could not draw this page. Your flight is still saved. Try refreshing it, or look at another tab.</p>'; }
   v.innerHTML = html;
-  if (keep) { $$('details', v).forEach((d, i) => { d.open = !!open[i]; }); if (paste && $('#paste')) $('#paste').value = paste; if (typing && $('#memo')) { $('#memo').value = typing[0]; $('#memo').focus({ preventScroll: true }); $('#memo').setSelectionRange(typing[1], typing[1]); } scrollTo(0, y); } else scrollTo(0, 0);
+  if (keep) { $$('details', v).forEach((d, i) => { d.open = !!open[i]; }); if (paste && $('#paste')) $('#paste').value = paste; const again = typing && $(typing[0]); if (again) { again.value = typing[1]; again.focus({ preventScroll: true }); again.setSelectionRange(typing[2], typing[2]); } scrollTo(0, y); } else scrollTo(0, 0);
   document.title = f && S.list.length ? `${f.number}, ${f.dep.iata} to ${f.arr.iata}` : 'JetLoc'; paint();
 }
 function paint() {
   const f = cur(), sky = $('#sky'), h = $('#hero'); if (sky) { const w = sky.getBoundingClientRect().width; h.setAttribute('viewBox', `0 0 ${w} 236`);
     if (f) { const [d, a] = ends(f); paintSky(sky, { ...skyFor(f, d), night: night() }); h.innerHTML = heroSVG(f, w, d, a); } else { paintSky(sky, { alt: 5, morning: true, clouds: .3, seed: 'hello', night: night() }); const q = arc(w, .56); h.innerHTML = `<path class="ink" style="stroke-dasharray:1.5 7;stroke-width:1.9" d="${q.d}"/><g transform="translate(${q.x} ${q.y}) rotate(${q.r}) scale(1.25) translate(-60 -24)">${PLANE}</g>`; } }
-  if (f && S.tab === 'route') drawMap(f);
+  if (f && S.tab === 'route') { drawMap(f).catch(e => console.error(e)); loadSights(); }
   if (f && S.tab === 'airport') { if (S.maps.get(ends(f)[S.end === 'dep' ? 0 : 1].icao)) drawField(f); else needMap(f); }
 }
-function tick() { const f = cur(); head(); if (!f) return; const c = $('#count'); if (c) { c.textContent = countdown(f, Date.now()); const h = $('#hero'), [d, a] = ends(f); h.innerHTML = heroSVG(f, h.getBoundingClientRect().width, d, a); } if (S.tab === 'route' && S.watch) $('#gps').innerHTML = gpsHTML(f); }
+function tick() { const f = cur(); head(); if (!f) return; const c = $('#count'); if (c) { c.textContent = countdown(f, Date.now()); const h = $('#hero'), [d, a] = ends(f); h.innerHTML = heroSVG(f, h.getBoundingClientRect().width, d, a); } if (S.tab === 'route' && S.watch) $('#gps').innerHTML = gpsHTML(f); if ($('#window') && F.progress(f, Date.now()).phase === 'airborne') $('#window').innerHTML = windowHTML(f); }
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
 function theme() { const n = S.set.theme === 'night' || S.set.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches; document.documentElement.dataset.theme = n ? 'night' : 'day'; $('meta[name=theme-color]').content = n ? '#171d38' : '#efe7d5'; }
 
@@ -404,6 +460,7 @@ const ACT = {
   byhand: () => { const f = $('#find'); byHand({ number: f.number.value.toUpperCase(), date: f.date.value }); }, edit: () => byHand(cur()), leg: v => adopt(S.choices[+v]), open: v => { S.id = v; kv.set('last', v); S.tab = 'flight'; S.end = 'dep'; render(); auto(); },
   gloss: (_, b) => { const r = b.closest('.raw'), on = b.getAttribute('aria-pressed') === 'true'; $$('button', r).forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', String(!on)); $(`#${r.id}-g`).textContent = on ? 'Tap any group to see what it means.' : b.dataset.t; },
   remove: () => { const f = cur(); sheet.innerHTML = `<h2>Remove ${esc(f.number)}?</h2><p>This deletes its saved weather, notices and your note from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallyremove">Remove flight</button><button class="link" data-act="close">Keep it</button></div>`; show(); },
+  side: async v => { const f = cur(); f.side = v; f.sideFor = readSeat(f.seat)?.seat ?? null; seated(f); await save(f); },
   reallyremove: async () => { const id = S.id; await DB.del(id); S.list = S.list.filter(f => f.id !== id); S.id = pick(); S.tab = S.list.length ? 'log' : 'flight'; sheet.close(); render(); },
   paste: async () => { const f = cur(), t = $('#paste').value, n = parseNotams(t); if (!t.trim()) return toast('Paste some NOTAM text first.'); if (!n.length) return toast('No NOTAMs recognised. Include the number and the A) to E) lines, or the US “!JFK 12/345” style.'); const added = mergeNotams(f, n); await save(f); $('#paste').value = ''; render(true); toast(`${n.length} read, ${Math.max(0, added)} new.`); },
   clearnotams: async () => { const f = cur(); f.notams = []; await save(f); render(true); toast('Notices cleared.'); }, showall: (_, b) => { S.showAll = b.checked; render(true); },
@@ -417,8 +474,8 @@ const auto = () => { const f = cur(); if (f && document.visibilityState === 'vis
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act]?.(b.dataset.v, b); else if (e.target === sheet) sheet.close(); });
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); if (e.target.id === 'flighty') fromFlighty(e.target); if (e.target.id === 'unlock') unlock(e.target); });
-document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
-let mt; document.addEventListener('input', e => { if (e.target.id === 'memo') { const f = cur(); f.memo = e.target.value; clearTimeout(mt); mt = setTimeout(() => save(f), 400); } });
+document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'seat') { const f = cur(), s = readSeat(t.value); if (s) t.value = f.seat = s.seat; seated(f); save(f); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
+let mt; document.addEventListener('input', e => { if (/^(memo|seat)$/.test(e.target.id)) { const f = cur(); f[e.target.id] = e.target.value; clearTimeout(mt); mt = setTimeout(() => save(f), 400); } });
 addEventListener('online', () => { head(); auto(); }); addEventListener('offline', head); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { tick(); auto(); } else { const f = cur(); if (f) save(f); } });
 let rw = innerWidth, rt; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; clearTimeout(rt); rt = setTimeout(paint, 150); }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { theme(); render(true); });
 
