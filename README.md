@@ -56,6 +56,7 @@ Lydia: a-long-random-code, Sam: a-different-long-code
 - `public/js/flighty.js`: reads pasted Flighty messages
 - `public/js/flight.js`, `geo.js`: runways, winds, sun, landmarks and margin notes
 - `public/js/taxi.js`: airport maps, gate lookup and likely taxi routes
+- `public/js/window.js`: which side a seat is on, the sun from there and the sights that pass
 - `public/js/sketch.js`: ink lines and watercolour
 - `public/js/app.js`: pages and interaction
 - `functions/_middleware.js`, `_access.js`: the lock

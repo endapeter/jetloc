@@ -9,6 +9,7 @@
     "test": "node --test",
     "build:data": "node scripts/build-data.mjs",
     "build:layouts": "node scripts/build-layouts.mjs",
+    "build:sights": "node scripts/build-sights.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "build": "node scripts/stamp-sw.mjs"
   },
