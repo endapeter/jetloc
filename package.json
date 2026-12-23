@@ -8,6 +8,7 @@
     "dev": "wrangler pages dev --port 8788",
     "test": "node --test",
     "build:data": "node scripts/build-data.mjs",
+    "build:layouts": "node scripts/build-layouts.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "build": "node scripts/stamp-sw.mjs"
   },
@@ -16,6 +17,7 @@
     "@fontsource/courier-prime": "^5.3.1",
     "@fontsource/im-fell-english": "^5.3.1",
     "@fontsource/kalam": "^5.3.1",
+    "hyparquet": "^1.35.3",
     "sharp": "^0.35.6",
     "topojson-client": "^3.1.0",
     "tz-lookup": "^6.1.25",

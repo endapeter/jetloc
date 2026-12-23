@@ -3,13 +3,14 @@ import * as F from './flight.js';
 import * as W from './wx.js';
 import { parseNotams, CAT_LABEL } from './notam.js';
 import { parseFlighty } from './flighty.js';
+import { readMap, findGate, closedTaxiways, taxiRoute } from './taxi.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf } from './geo.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const HOUR = 36e5, MIN = 6e4;
-const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km' }, busy: false, table: null, gps: null, watch: null, showAll: false };
+const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km' }, busy: false, table: null, gps: null, watch: null, showAll: false, maps: new Map(), whole: false };
 const cur = () => S.list.find(f => f.id === S.id) ?? null;
 const ends = f => [ap(f.dep), ap(f.arr)];
 const ap = s => F.findAirport(S.table, s.icao) ?? F.findAirport(S.table, s.iata);
@@ -31,6 +32,7 @@ const dab = (v, seed = 'd') => { const r = rng(seed), k = () => (r() - .5) * 4; 
 const LV = ['var(--blue)', 'var(--ochre)', 'var(--red)'], sevInk = s => s >= 3 ? LV[2] : s === 2 ? LV[1] : s === 1 ? LV[0] : 'var(--soft)';
 const ICON = {
   flight: 'M3 17.5C9 15.5 17 15.5 24 17M4.5 13.5 3 8.5l2.5.3 3 3.2 5-1L9.5 4.5l3 .3 5.5 5.5c3-.6 5.5-.4 6 .6.3 1.2-2 2-5 2.6z', weather: 'M7 20.5c-5 .3-6-6-1.3-7C5.5 7 14.5 5.5 16 11.5c5-1.5 8 1.5 7 5-.6 3-3 4-6 4zM17.5 6.5c1.5-2 5-1 5 1.8M20 2.5v1.2M25.3 6.5l-1.2.3',
+  airport: 'M10.5 24 11.5 12.500h5l1 11.500M8 24h12M9 12.500 7 6.500h14l-2 6zM8.500 6.500 10 4h8l1.500 2.500M14 4V1.500M12 6.700v5.600M16 6.700v5.600',
   notices: 'M6 4.5 20.5 4l.7 19L6.5 23.5zM9.5 9.5l8-.3M9.5 13.5l8.2-.2M9.7 17.5l5-.2', route: 'M4 21c1-9 8-14 19-14.5M4 21m-1.8 0a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0M23 6.5m-1.8 0a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0', log: 'M5 5.5c4-1.5 7-1 9 1 2-2 5-2.5 9-1v16c-4-1-7-.8-9 1-2-1.8-5-2-9-1zM14 6.5v16',
 };
 for (const k in ICON) ICON[k] = ICON[k].replace(/\.(\d)00/g, '.$1');
@@ -40,6 +42,19 @@ const ico = k => `<svg class="ic" viewBox="0 0 27 27" aria-hidden="true"><path c
 async function api(path) {
   const r = await fetch(`/api/${path}`, { signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => null); if (r.status === 401) { askCode(); throw Object.assign(new Error('JetLoc needs your access code first.'), { code: 'passcode' }); } if (!r.ok || !j) throw Object.assign(new Error(j?.message ?? 'The server did not answer properly.'), { code: j?.error }); return j;
+}
+/** The saved map of an airport, fetched once and kept for airplane mode. null means that none exists; undefined that it could not be had yet. */
+async function airportMap(icao) {
+  if (S.maps.has(icao)) return S.maps.get(icao);
+  S.layouts ??= await fetch('/data/layouts.json').then(r => r.json()).catch(() => undefined);
+  const saved = await kv.get(`map:${icao}`).catch(() => null), done = raw => { const m = raw && readMap(raw); S.maps.set(icao, m); return m; };
+  if (S.layouts && !S.layouts.icao.includes(icao)) return done(null);
+  if (saved && (!S.layouts || saved.v === S.layouts.v)) return done(saved.raw);
+  try {
+    if (!S.layouts || !navigator.onLine) throw 0;
+    const r = await fetch(`/data/layouts/${icao}.json`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); if (r.status === 401) askCode(); if (!r.ok) throw 0;
+    const raw = await r.json(); await kv.set(`map:${icao}`, { v: S.layouts.v, raw }).catch(() => {}); return done(raw);
+  } catch { return saved ? readMap(saved.raw) : undefined; }
 }
 async function save(f) { try { await DB.put(f); } catch { toast('This phone would not save the flight. Storage may be full.'); } }
 
@@ -59,6 +74,7 @@ async function refresh(f, manual = false) {
   if (f.source === 'aerodatabox' && dt - now < 30 * HOUR && now - (f.checked ?? 0) > wait) job('schedule', api(`flight?number=${encodeURIComponent(f.number.replace(/\s/g, ''))}&date=${f.date}`), r => { f.checked = Date.now(); if (r.source !== 'aerodatabox') throw new Error('no schedule'); const x = r.flights.find(x => x.dep.icao === f.dep.icao && x.arr.icao === f.arr.icao); if (x?.dep.sched && x.arr.sched) Object.assign(f, { status: x.status, dep: x.dep, arr: x.arr, aircraft: x.aircraft?.reg || !f.aircraft?.reg ? x.aircraft : f.aircraft }); });
   // Flighty does not give a callsign, so ask for it once. Only trust an answer for the same route.
   if (f.source === 'flighty' && !f.callsign && !f.looked && f.airline?.iata) job('callsign', api(`flight?number=${encodeURIComponent(f.number)}&date=${f.date}`).catch(e => { if (e.code === 'not_found') return { flights: [] }; throw e; }), r => { f.looked = true; const x = r.flights.find(x => ap(x.dep)?.icao === f.dep.icao && ap(x.arr)?.icao === f.arr.icao); if (x) { f.callsign = x.callsign; f.airline = { ...x.airline, ...f.airline }; } });
+  for (const x of [d, a]) job('airport maps', airportMap(x.icao), m => { if (m === undefined) throw new Error('no map'); });
   await Promise.all(jobs); jobs.length = 0;
   if (f.aircraft?.reg || (f.callsign && now > dt - HOUR)) job('aircraft', api(f.aircraft?.reg ? `aircraft?reg=${encodeURIComponent(f.aircraft.reg)}` : `aircraft?callsign=${f.callsign}`), r => { f.plane = { ...r, info: r.info ?? f.plane?.info ?? null }; });
   await Promise.all(jobs);
@@ -76,7 +92,7 @@ function head() {
   const f = cur(), off = !navigator.onLine;
   $('#top').innerHTML = `<span class="brand">JetLoc</span>${f && S.tab !== 'log' ? `<button class="fresh" data-act="refresh" aria-label="Refresh this flight"><span>${S.busy ? 'Fetching…' : f.updated ? `${off ? 'Offline, saved' : 'Updated'} ${ago(f.updated)}` : off ? 'Offline' : 'Not fetched yet'}</span><svg viewBox="0 0 22 22"><path class="ink" d="M18.5 11.5c-.5 4.5-4 7-7.8 6.8C6.5 18 3.5 14.5 3.8 10.5 4 6.5 7.5 3.5 11.3 3.8c2.5.1 4.5 1.2 5.9 3.2M17.7 2.8l-.2 4.5-4.3-.4"/></svg></button>` : ''}`;
 }
-const TABS = [['flight', 'Flight'], ['weather', 'Weather'], ['notices', 'Notices'], ['route', 'Route'], ['log', 'Logbook']];
+const TABS = [['flight', 'Flight'], ['weather', 'Weather'], ['airport', 'Airport'], ['notices', 'Notices'], ['route', 'Route'], ['log', 'Logbook']];
 function tabs() { const n = $('#tabs'); n.hidden = !S.list.length; const r = rng('tabs'); n.innerHTML = `<svg class="edge" viewBox="0 0 640 6" preserveAspectRatio="none" aria-hidden="true"><path class="ink" vector-effect="non-scaling-stroke" d="${line(0, 3, 640, 3, r, 1.3)}"/></svg>${TABS.map(([k, l]) => `<button data-act="tab" data-v="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${ico(k)}<span>${l}</span></button>`).join('')}`; }
 
 /* ---------- flight page ---------- */
@@ -133,20 +149,102 @@ function tafStrip(taf, t, a, label) { const h0 = Math.max(taf.from, Math.floor(D
   const fx = 4 + (t - h0) / HOUR * CW; if (t >= h0 && t < taf.to && fx < n * CW + 4) o += `<path class="ink" style="stroke-width:2" d="${line(fx, 20, fx, 76, r, .8)}"/><text x="${fx}" y="14" text-anchor="${fx < 50 ? 'start' : fx > n * CW - 50 ? 'end' : 'middle'}">${label}</text>`;
   return `<div class="strip" tabindex="0" aria-label="Hourly forecast"><svg width="${n * CW + 10}" viewBox="0 0 ${n * CW + 10} 118">${o}</svg></div><p class="soft small">Local time at ${esc(a.iata)}. Colour shows flight conditions; a second row means it may briefly get worse. <span style="color:var(--green)">Good</span>, <span style="color:var(--blue)">marginal</span>, <span style="color:var(--red)">instrument</span>, <span style="color:var(--violet)">low instrument</span>.</p>`; }
 function viewWeather(f) {
-  const e = ends(f), dep = S.end === 'dep', a = e[dep ? 0 : 1], t = dep ? F.depTime(f) : F.arrTime(f), m = F.metarOf(f, a.icao), taf = F.tafOf(f, a.icao), at = F.conditionsAt(f, a.icao, t), now = Date.now(), likely = F.likelyRunways(f, a, t, dep ? 'dep' : 'arr'), stale = m?.time && now - m.time > 2 * HOUR;
+  const e = ends(f), dep = S.end === 'dep', a = e[dep ? 0 : 1], t = dep ? F.depTime(f) : F.arrTime(f), m = F.metarOf(f, a.icao), taf = F.tafOf(f, a.icao), at = F.conditionsAt(f, a.icao, t), now = Date.now(), stale = m?.time && now - m.time > 2 * HOUR;
   const nowW = m && !m.nil ? `${catLine(m.cat)}<p class="lede">${esc(W.summarise(m))}</p><p class="soft small">Observed ${m.time ? `${ago(m.time)}, ${time(m.time, a.tz)} local, ${zulu(m.time)}` : 'at an unknown time'}.${stale ? ' This report is old.' : ''}</p>
     <dl class="facts">${[['Temperature', temp(m.temp)], ['Dew point', m.dew == null ? null : temp(m.dew)], ['Wind', m.wind ? `${m.wind.spd}${m.wind.gust ? `–${m.wind.gust}` : ''} kt` : null], ['Visibility', W.visText(m)], ['Ceiling', m.ceiling == null ? 'None' : `${m.ceiling.toLocaleString('en-US')} ft`], ['Pressure', m.qnh ? `${Math.round(m.qnh)} hPa` : null], ['Density alt.', m.qnh && m.temp != null ? `${W.densityAltitude(a.elev, m.temp, m.qnh).toLocaleString('en-US')} ft` : null]].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${esc(v)}</dd></div>`).join('')}</dl>${rawBlock(m, 'metar')}` : `<p class="soft">${f.wx ? `${esc(a.iata)} is not publishing METARs that JetLoc can reach.` : 'No report saved yet. Refresh when you have a connection.'}</p>`;
-  const ends_ = m?.wind ? W.runwayWinds(a.rwy, m.wind).slice(0, 6) : [], atis = f.airport?.atis?.[a.icao] ?? [], all = (f.wx?.stations?.[a.icao]?.metars ?? []).map(x => W.decodeMETAR(x, f.wx.fetched));
+  const all = (f.wx?.stations?.[a.icao]?.metars ?? []).map(x => W.decodeMETAR(x, f.wx.fetched));
   return `<h1>Weather</h1><div class="pick">${e.map((x, i) => `<button data-act="end" data-v="${i ? 'arr' : 'dep'}" aria-pressed="${dep !== !!i}">${esc(x.city)} ${x.iata}</button>`).join('')}</div>
   <h2 style="margin-top:18px">Now</h2>${nowW}
   ${rule('w1')}<h2>${dep ? 'When you leave' : 'When you land'}</h2>${at ? `${catLine(at.cat)}<p class="lede">${esc(W.summarise(at.base))}</p>${at.temporary.map(g => `<p class="hand">${esc(W.groupLabel(g))}: ${esc(W.summarise(g.s).toLowerCase())}</p>`).join('')}<p class="soft small">From the ${at.from}, for ${time(t, a.tz)} local on ${day(t, a.tz)}.</p>` : `<p class="soft">${now > t + 2 * HOUR ? 'That moment has passed.' : taf && t >= taf.to ? `The current forecast ends ${time(taf.to, a.tz)} on ${day(taf.to, a.tz)}, before your flight. Forecasts usually reach 24 to 30 hours ahead.` : 'No forecast covers this time yet.'}</p>`}
   ${taf && !taf.nil ? `<h3>Forecast hour by hour</h3>${tafStrip(taf, t, a, dep ? 'you leave' : 'you land')}<h3>Period by period</h3>${taf.groups.map(g => `<div class="tafrow"><div class="num"><b>${esc(W.groupLabel(g))}</b><br><span class="soft small">${g.from ? `${time(g.from, a.tz)} to ${g.to ? time(g.to, a.tz) : '?'}` : ''}</span></div><div>${esc(W.summarise(g.s) || 'No other change.')}</div></div>`).join('')}${rawBlock(taf, 'taf')}` : ''}
-  ${rule('w2')}<h2>Runways</h2>${runwayFig(a, m?.wind)}${likely ? `<p>${dep ? 'Takeoff' : 'Landing'} around your time is likely on <strong>${esc(likely.ids.join(', '))}</strong>, ${likely.why === 'atis' ? 'in use on the current ATIS' : likely.why === 'faa' ? 'the configuration the FAA lists now' : 'judging by the wind alone. Noise rules and traffic can change that'}.</p>` : '<p class="soft">Wind is too light, variable or unknown to guess a runway.</p>'}
-  ${ends_.length ? `<table class="num"><tr><th>Runway</th><th>Length</th><th>Along</th><th>Across</th></tr>${ends_.map(x => `<tr><td>${esc(x.id)}</td><td>${x.len.toLocaleString('en-US')} ft</td><td>${m.wind.dir === null ? 'variable' : `${Math.abs(x.head)} kt ${x.head >= 0 ? 'head' : 'tail'}`}</td><td>${x.cross} kt${x.from ? ` ${x.from}` : ''}</td></tr>`).join('')}</table>` : ''}
-  ${trendFig(all)}
-  ${atis.length ? `${rule('w3')}<h2>ATIS</h2>${atis.map(x => `<h3>Information ${esc(x.code)}${x.type !== 'combined' ? `, ${x.type === 'arr' ? 'arrivals' : 'departures'}` : ''}</h3><p class="raw tele">${esc(x.text)}</p><p class="soft small">Updated ${ago(x.updated)}.</p>`).join('')}` : ''}
-  ${a.freq.length ? `${rule('w4')}<h2>Listen in</h2><table class="num">${Object.entries(Object.groupBy(a.freq, x => x[0])).map(([k, v]) => `<tr><td>${k}</td><td>${v.map(x => x[1]).join(', ')}</td></tr>`).join('')}</table><p class="soft small">Published frequencies from OurAirports. Some may have changed.</p>` : ''}`;
+  ${trendFig(all)}`;
 }
+
+/* ---------- airport page ---------- */
+const short = m => S.set.dist === 'km' && m < 950 ? `${Math.round(m / 50) * 50} m` : `${(m / 1000 * { km: 1, mi: .621371, nm: .539957 }[S.set.dist]).toFixed(1)} ${S.set.dist}`;
+const listed = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`;
+/** Everything the page and the drawing need to know about one end of the trip. */
+function ground(f) {
+  const dep = S.end === 'dep', kind = dep ? 'dep' : 'arr', a = ends(f)[dep ? 0 : 1], side = f[kind], t = dep ? F.depTime(f) : F.arrTime(f), map = S.maps.get(a.icao), likely = F.likelyRunways(f, a, t, kind), g = { dep, kind, a, side, t, map, likely, closed: new Set() };
+  if (!map) return g;
+  g.ends = map.runways.flatMap(r => r.ids); g.closed = closedTaxiways(F.noticesFor(f, a, kind).filter(n => n.active));
+  const mine = f.taxi?.[kind] ?? {}, found = findGate(map, side.gate, side.terminal), chosen = mine.gate?.name === side.gate && map.gates.find(q => q.x === mine.gate.x && q.y === mine.gate.y);
+  Object.assign(g, chosen ? { gate: chosen, options: found.options } : found); g.picked = g.ends.includes(mine.runway) ? mine.runway : null;
+  const go = runway => taxiRoute(map, { gate: g.gate, runway, kind, closed: g.closed }), able = (likely?.ids ?? []).filter(i => g.ends.includes(i));
+  if (g.picked) { g.runway = g.picked; g.route = g.gate ? go(g.runway) : null; }
+  else if (g.gate) { const r = able.map(go).filter(Boolean).sort((x, y) => x.metres - y.metres); g.route = r[0] ?? null; g.runway = g.route?.runway ?? able[0]; g.several = able.length > 1; }
+  else g.runway = able.length === 1 ? able[0] : null;
+  return g;
+}
+function taxiText(g) {
+  const { dep, side, gate, route: r, runway, options, a } = g, name = `gate ${side.gate}`;
+  if (!side.gate) return `<p>${dep ? 'Add your departure gate' : 'Add your arrival gate'} and JetLoc will sketch the likely taxi route.</p><button class="link" data-act="edit">Add a gate</button>`;
+  if (options.length && !gate) return `<p>${esc(a.iata)} has more than one ${esc(name)}. Which is yours?</p>${gateChoice(g)}`;
+  if (!gate) return `<p class="soft">${esc(name[0].toUpperCase() + name.slice(1))} is not on this map, so there is no route to draw.</p>`;
+  if (!runway) return `<p>Pick a runway below to see the likely taxi route ${dep ? 'from' : 'to'} ${esc(name)}.</p>`;
+  if (!r) return `<p class="soft">The mapped taxiways do not connect ${esc(name)} and runway ${esc(runway)}, so there is no route to draw.</p>`;
+  const via = r.names.length ? `probably along ${listed(r.names.map(esc))}` : 'along unnamed taxiways', notes = [];
+  if (g.near) notes.push(`${esc(name[0].toUpperCase() + name.slice(1))} is not on the map, so this uses its neighbour, ${esc(gate.ref)}.`);
+  if (r.crosses.length) notes.push(`It crosses runway ${listed(r.crosses.map(esc))} on the way.`);
+  if (r.along.length) notes.push(`Part of it runs along runway ${listed(r.along.map(esc))}.`);
+  else if (dep && r.share > .2) notes.push('The mapped taxiways join the runway part way along, so the aircraft may turn back along it first.');
+  if (r.closed.length) notes.push(`Your notices close taxiway ${listed(r.closed.map(esc))}, but the map shows no other way.`); else if (g.closed.size) notes.push(`It avoids taxiway ${listed([...g.closed].map(esc))}, closed in your notices.`);
+  return `<p class="lede">${dep ? `From ${esc(name)}, ${via}, to runway ${esc(runway)}.` : `Off runway ${esc(runway)}, ${via}, to ${esc(name)}.`}</p>${notes.map(n => `<p>${n}</p>`).join('')}
+  <p class="soft small">About ${short(r.metres)}, or ${r.minutes} min of steady rolling. ${dep ? 'Pushback, queues and de-icing' : 'Queues and a wait for the gate'} come on top. This is a guess at the shortest sensible way; the controller chooses the real one. The dotted line ${dep ? 'from' : 'to'} the gate is approximate.</p>${options.length ? `<details><summary>Not this gate ${esc(side.gate)}?</summary>${gateChoice(g)}</details>` : ''}`;
+}
+const gateChoice = g => `<div class="ends-pick">${g.options.map(q => `<button data-act="gate" data-v="${q.x},${q.y}" aria-pressed="${q === g.gate}">${esc(q.ref)}<small>${q.term ? `Terminal ${esc(q.term)}` : `${compass(q, g.map)} side`}</small></button>`).join('')}</div>`;
+const compass = (q, m) => { const x = m.gates.reduce((s, p) => s + p.x, 0) / m.gates.length, y = m.gates.reduce((s, p) => s + p.y, 0) / m.gates.length; return Math.abs(q.x - x) > Math.abs(q.y - y) ? q.x > x ? 'East' : 'West' : q.y > y ? 'South' : 'North'; };
+function viewAirport(f) {
+  const g = ground(f), { a, dep, map, likely } = g, m = F.metarOf(f, a.icao), atis = f.airport?.atis?.[a.icao] ?? [], ends_ = m?.wind ? W.runwayWinds(a.rwy, m.wind).slice(0, 6) : [], zoom = !!g.route;
+  const why = likely ? `<p>${dep ? 'Takeoff' : 'Landing'} around your time is likely on <strong>${esc(likely.ids.join(', '))}</strong>, ${likely.why === 'atis' ? 'in use on the current ATIS' : likely.why === 'faa' ? 'the configuration the FAA lists now' : 'judging by the wind alone. Noise rules and traffic can change that'}.${g.several && !g.picked ? ' The map shows the one with the shortest taxi.' : ''}</p>` : '<p class="soft">Wind is too light, variable or unknown to guess a runway.</p>';
+  return `<h1>Airport</h1><div class="pick">${ends(f).map((x, i) => `<button data-act="end" data-v="${i ? 'arr' : 'dep'}" aria-pressed="${dep !== !!i}">${esc(x.city)} ${x.iata}</button>`).join('')}</div>
+  <p class="soft">${esc(a.name)}, ${Math.abs(a.elev).toLocaleString('en-US')} ft ${a.elev < 0 ? 'below' : 'above'} sea level</p>
+  ${map ? `${zoom ? `<div class="pick small-pick"><button data-act="whole" data-v="" aria-pressed="${!S.whole}">My route</button><button data-act="whole" data-v="1" aria-pressed="${S.whole}">Whole airport</button></div>` : ''}<div class="map field"><canvas id="ground"></canvas><svg id="field" role="img" aria-label="Sketch map of ${esc(a.name)}${g.route ? ', with a likely taxi route' : ''}"></svg></div>
+  <h2 class="tight">${dep ? 'Taxiing out' : 'Taxiing in'}</h2>${taxiText(g)}`
+    : map === null ? '<p class="soft">There is no detailed map of this airport yet, so here are just its runways.</p>' : `<p class="soft" id="nomap">${navigator.onLine ? 'Fetching the airport map…' : 'The map of this airport is not saved yet. It will come with the next refresh.'}</p>`}
+  ${rule('w2')}<h2>Runways</h2>${why}${map ? `<div class="ends-pick" role="group" aria-label="Runway for the taxi route">${g.ends.map(i => `<button data-act="runway" data-v="${esc(i)}" aria-pressed="${i === g.runway}">${esc(i)}${likely?.ids.includes(i) ? '<small>likely</small>' : ''}</button>`).join('')}</div><p class="soft small">Tap a runway to redraw the taxi route${g.picked ? `, or <button class="link" data-act="runway" data-v="">go back to JetLoc’s guess</button>` : ''}.</p>` : ''}
+  ${runwayFig(a, m?.wind)}
+  ${ends_.length ? `<table class="num"><tr><th>Runway</th><th>Length</th><th>Along</th><th>Across</th></tr>${ends_.map(x => `<tr><td>${esc(x.id)}</td><td>${x.len.toLocaleString('en-US')} ft</td><td>${m.wind.dir === null ? 'variable' : `${Math.abs(x.head)} kt ${x.head >= 0 ? 'head' : 'tail'}`}</td><td>${x.cross} kt${x.from ? ` ${x.from}` : ''}</td></tr>`).join('')}</table>` : ''}
+  ${atis.length ? `${rule('w3')}<h2>ATIS</h2>${atis.map(x => `<h3>Information ${esc(x.code)}${x.type !== 'combined' ? `, ${x.type === 'arr' ? 'arrivals' : 'departures'}` : ''}</h3><p class="raw tele">${esc(x.text)}</p><p class="soft small">Updated ${ago(x.updated)}.</p>`).join('')}` : ''}
+  ${a.freq.length ? `${rule('w4')}<h2>Listen in</h2><table class="num">${Object.entries(Object.groupBy(a.freq, x => x[0])).map(([k, v]) => `<tr><td>${k}</td><td>${v.map(x => x[1]).join(', ')}</td></tr>`).join('')}</table><p class="soft small">Published frequencies from OurAirports. Some may have changed.</p>` : ''}
+  ${map ? '<p class="soft small">Map: © OpenStreetMap contributors, through Overture Maps. Some taxiways and gates may be missing or out of date.</p>' : ''}`;
+}
+async function drawField(f) {
+  const el = $('#field'), cv = $('#ground'); if (!el) return;
+  const g = ground(f), { map, route: rt, dep } = g, [c, WW, HH] = fit(cv), css = getComputedStyle(document.documentElement), v = n => css.getPropertyValue(n).trim(), nite = night(), r = rng(g.a.icao), whole = S.whole || !rt;
+  const lead = rt && rt.roll.map((p, i) => { const [s, e] = rt.roll, L = Math.hypot(e[0] - s[0], e[1] - s[1]) || 1, k = Math.min(1, 700 / L); return i === (dep ? 1 : 0) ? dep ? [s[0] + (e[0] - s[0]) * k, s[1] + (e[1] - s[1]) * k] : [e[0] + (s[0] - e[0]) * k, e[1] + (s[1] - e[1]) * k] : p; });
+  const span = whole ? [...map.runways.flatMap(x => x.pts), ...map.gates.map(q => [q.x, q.y])] : [...rt.pts, rt.stand[0], ...lead], xs = span.map(p => p[0]), ys = span.map(p => p[1]), mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const k = Math.min((WW - 76) / Math.max(400, Math.max(...xs) - Math.min(...xs)), (HH - 84) / Math.max(400, Math.max(...ys) - Math.min(...ys))), X = p => [WW / 2 + (p[0] - mx) * k, HH / 2 + (p[1] - my) * k];
+  const seen = p => p.some(q => { const [x, y] = X(q); return x > -60 && x < WW + 60 && y > -60 && y < HH + 60; }) || p.length > 1 && whole, wob = Math.min(.9, 14 * k);
+  const path = (p, shut) => { c.beginPath(); p.forEach((q, i) => { const [x, y] = X(q), j = i && i < p.length - 1 ? (r() - .5) * wob : 0; i ? c.lineTo(x + j, y - j) : c.moveTo(x, y); }); if (shut) c.closePath(); };
+  c.lineJoin = c.lineCap = 'round'; c.save();
+  for (let i = 0; i < 5; i++) wash(c, WW * (.15 + r() * .7), HH * (.15 + r() * .7), WW * .42, HH * .36, nite ? '#2d5a52' : '#a9b97f', r, { layers: 12, alpha: nite ? .04 : .035 });
+  for (const p of map.aprons) if (seen(p)) { path(p, true); c.fillStyle = v('--land'); c.globalAlpha = .5; c.fill(); }
+  // Taxiways: a pale painted band with a thin pen line through it.
+  const taxi = map.taxiways.filter(t => seen(t.pts)); c.strokeStyle = v('--land'); c.globalAlpha = .75; c.lineWidth = Math.max(1.6, 23 * k); for (const t of taxi) if (!t.lane) { path(t.pts); c.stroke(); }
+  c.strokeStyle = v('--ink'); c.globalAlpha = whole ? .4 : .5; c.lineWidth = whole ? .7 : .9; for (const t of taxi) { path(t.pts); c.stroke(); }
+  for (const x of map.runways) { path([x.pts[0], x.pts.at(-1)]); const w = Math.max(5, x.width * k); c.lineCap = 'butt'; c.globalAlpha = 1; c.strokeStyle = v('--paper'); c.lineWidth = w + 3; c.stroke(); c.globalAlpha = .82; c.strokeStyle = nite ? '#8d92ad' : v('--ink'); c.lineWidth = w; c.stroke(); c.globalAlpha = .9; c.strokeStyle = nite ? '#171d38' : v('--paper'); c.lineWidth = Math.max(.8, w * .07); c.setLineDash([w * 1.3, w]); c.stroke(); c.setLineDash([]); c.lineCap = 'round'; }
+  for (const b of map.blocks) if (seen(b.ring)) { path(b.ring, true); c.globalAlpha = 1; c.fillStyle = v('--leaf'); c.fill(); c.globalAlpha = nite ? .35 : .28; c.fillStyle = v('--blue'); c.fill(); c.globalAlpha = .85; c.strokeStyle = v('--ink'); c.lineWidth = 1; c.stroke(); }
+  if (!whole || k > .12) { c.globalAlpha = .6; c.fillStyle = v('--ink'); for (const q of map.gates) { const [x, y] = X([q.x, q.y]); c.beginPath(); c.arc(x, y, whole ? 1.1 : 1.7, 0, 7); c.fill(); } }
+  fade(c, WW, HH); c.restore();
+  el.setAttribute('viewBox', `0 0 ${WW} ${HH}`); const D = p => p.map((q, i) => { const [x, y] = X(q); return `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; }).join(''); let o = ''; const taken = [];
+  // Labels go down in order of importance, and one that would sit on another is left out.
+  const label = (t, x, y, cls = '', w = 11) => { const L = String(t).length * w / 2 + 3; if (x < L || x > WW - L || y < 16 || y > HH - 4 || taken.some(q => Math.abs(q[0] - x) < q[2] + L && Math.abs(q[1] - y) < 17)) return false; taken.push([x, y, L]); o += `<text class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle">${esc(t)}</text>`; return true; };
+  if (rt) {
+    o += `<path class="ink" style="stroke:var(--paper);stroke-width:7;opacity:.75" d="${D(rt.pts)}"/><path class="ink" style="stroke:var(--red);stroke-width:3" d="${D(rt.pts)}"/><path class="ink" style="stroke:var(--red);stroke-width:2.6;stroke-dasharray:.1 6" d="${D(rt.stand)}"/><path class="ink" style="stroke:var(--red);stroke-width:2.4;stroke-dasharray:9 7" d="${D(lead)}"/>`;
+    const tip = (a, b, s = 6) => { const [p, q] = [X(a), X(b)], an = Math.atan2(q[1] - p[1], q[0] - p[0]) * 57.296; o += `<path class="ink" style="stroke:var(--red);stroke-width:2.6" transform="translate(${q[0].toFixed(1)} ${q[1].toFixed(1)}) rotate(${an.toFixed(1)})" d="M${-s} ${-s * .8}L0 0L${-s} ${s * .8}"/>`; };
+    tip(...(dep ? lead : rt.stand)); let run = 0; for (let i = 1; i < rt.pts.length; i++) { const [p, q] = [rt.pts[i - 1], rt.pts[i]], L = Math.hypot(q[0] - p[0], q[1] - p[1]) * k; run += L; if (run > 95 && L > 14) { tip(p, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], 5); run = 0; } }
+    const [x, y] = X(rt.stand[0]); o += `<circle cx="${x}" cy="${y}" r="5.5" class="ink" style="fill:var(--paper);stroke:var(--red);stroke-width:2.6"/>`; taken.push([x, y + 5, 8]); [[0, -12], [0, 26], [24, 5], [-24, 5]].some(([dx, dy]) => label(g.near ? `near ${g.side.gate}` : g.side.gate, x + dx * (dx ? 1 + String(g.side.gate).length / 4 : 1), y + dy));
+  }
+  for (const x of map.runways) { const [p, q] = [X(x.pts[0]), X(x.pts.at(-1))], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, u = [(q[0] - p[0]) / L, (q[1] - p[1]) / L]; for (const [id, e, s] of [[x.ids[0], p, -1], [x.ids[1], q, 1]]) label(id, e[0] + u[0] * 17 * s, e[1] + u[1] * 17 * s + 6, id === g.runway ? 'on' : ''); }
+  if (rt && !whole) for (const n of new Set(rt.names)) { const t = rt.pts.slice(1).map((p, i) => [rt.pts[i], p]).filter(([a, b]) => map.taxiways.some(w => w.ref === n && w.pts.some(q => q[0] === a[0] && q[1] === a[1]) && w.pts.some(q => q[0] === b[0] && q[1] === b[1]))).sort((a, b) => Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1]) - Math.hypot(a[1][0] - a[0][0], a[1][1] - a[0][1])); for (const [a, b] of t.slice(0, 3)) { const [p, q] = [X(a), X(b)], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / L * 15, ny = (q[0] - p[0]) / L * 15, m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + 5]; if (label(n, m[0] + nx, m[1] + ny, 'sg', 9) || label(n, m[0] - nx, m[1] - ny, 'sg', 9)) break; } }
+  const named = new Map(); for (const b of map.blocks) { const n = b.name.match(/\b(Terminal|Concourse|Pier|Satellite)\s+([A-Z]|\d{1,2}[A-Z]?)\b/i); if (!n) { const p = b.name.match(/^([A-Z])-pier$/i); if (p) named.set(p[1], b); continue; } named.set(`${/^t/i.test(n[1]) ? 'T' : ''}${n[2]}`, b); }
+  for (const [n, b] of named) { const xs = b.ring.map(p => p[0]), ys = b.ring.map(p => p[1]), [x, y] = X([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]); label(n, x, y + 5, 'sb', 9); }
+  const step = [100, 200, 500, 1000, 2000].find(m => m * k > 44) ?? 2000; o += `<path class="ink" d="${line(16, HH - 12, 16 + step * k, HH - 12, r, .5)}M16 ${HH - 16}v8M${16 + step * k} ${HH - 16}v8"/><text class="sb" x="16" y="${HH - 20}">${step < 1000 ? `${step} m` : `${step / 1000} km`}</text><path class="ink" d="M${WW - 22} 40V18m-5 7 5-8 5 8"/><text class="sb" x="${WW - 22}" y="56" text-anchor="middle">N</text>`;
+  el.innerHTML = o;
+}
+/** Shows the map as soon as it is there, without holding up the page. */
+async function needMap(f) { const icao = ends(f)[S.end === 'dep' ? 0 : 1].icao, had = S.maps.has(icao), m = await airportMap(icao); if (S.tab !== 'airport' || cur() !== f) return; if (m && !S.maps.has(icao)) S.maps.set(icao, m); if (!had && m !== undefined) render(true); else if (m === undefined && $('#nomap')) $('#nomap').textContent = 'The map of this airport is not saved yet. It will come with the next refresh.'; }
 
 /* ---------- notices page ---------- */
 const span = n => { const s = x => x === Infinity ? null : new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(x); const to = n.perm ? 'permanent' : n.to === Infinity ? 'until further notice' : n.to ? `until ${s(n.to)}${n.est ? ' (estimated)' : ''}` : ''; return [n.from ? `From ${s(n.from)}` : '', to].filter(Boolean).join(', ') + (n.sched ? `. Hours: ${n.sched}` : '') + (n.from || n.to ? ' UTC' : ''); };
@@ -174,6 +272,7 @@ function viewRoute(f) {
 }
 function gpsHTML(f) { const g = S.gps, [, a] = ends(f); if (!S.watch) return '<button class="btn" data-act="gps">Start GPS</button>'; if (!g) return '<p class="hand">Looking for satellites. This can take a few minutes in flight.</p><button class="link" data-act="gps">Stop GPS</button>'; if (g.err) return `<p class="err">${esc(g.err)}</p><button class="btn" data-act="gps">Close</button>`;
   const p = [g.lat, g.lon], n = nearest(p), s = sun(p, Date.now()); return `<div class="gps num"><div><span class="soft small">Ground speed</span><b>${g.spd == null ? 'n/a' : `${Math.round(g.spd * 1.94384)} kt`}</b></div><div><span class="soft small">Altitude</span><b>${g.alt == null ? 'n/a' : `${Math.round(g.alt * 3.28084 / 100) * 100} ft`}</b></div><div><span class="soft small">Heading</span><b>${g.hdg == null || Number.isNaN(g.hdg) ? 'n/a' : `${Math.round(g.hdg)}°`}</b></div></div><p>${n ? `Nearest airport: ${esc(n.a.city)} (${n.a.iata}), ${dist(n.km)} away${g.hdg != null && !Number.isNaN(g.hdg) ? `, to the ${sideOf(g.hdg, bearing(p, n.a.pos)).replace('ahead', 'front').replace('behind', 'rear')}` : ''}. ` : ''}${dist(distance(p, a.pos))} to ${a.iata}. ${s.alt > 0 ? `Sun ${Math.round(s.alt)}° above the horizon.` : 'The sun is down.'}</p><p class="soft small">Fix from ${ago(g.t)}, accurate to about ${Math.round(g.acc)} m.</p><button class="link" data-act="gps">Stop GPS</button>`; }
+function fade(c, WW, HH) { c.globalAlpha = 1; c.globalCompositeOperation = 'destination-in'; let g = c.createLinearGradient(0, 0, 0, HH); g.addColorStop(0, 'transparent'); g.addColorStop(.1, '#000'); g.addColorStop(.9, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); g = c.createLinearGradient(0, 0, WW, 0); g.addColorStop(0, 'transparent'); g.addColorStop(.06, '#000'); g.addColorStop(.94, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); }
 let LAND = null;
 async function drawMap(f) {
   const el = $('#map'), cv = $('#land'); if (!el) return; LAND ??= await (await fetch('/data/land.json')).json(); if (!el.isConnected) return;
@@ -189,7 +288,7 @@ async function drawMap(f) {
   const pr = F.progress(f, Date.now()), t = pr.phase === 'airborne' ? Date.now() : (pr.off + pr.on) / 2, ss = subsolar(t), G = 9; c.fillStyle = nite ? '#05081c' : '#26305e';
   for (let y = 0; y < HH; y += G) for (let x = 0; x < WW; x += G) { const qx = (x + G / 2 - WW / 2) / k + cx, qy = (y + G / 2 - HH / 2) / k + cy, rr = Math.hypot(qx, qy); if (rr > 3.1) continue; const b = Math.atan2(qx, -qy), la = mid[0] * Math.PI / 180, l2 = Math.asin(Math.sin(la) * Math.cos(rr) + Math.cos(la) * Math.sin(rr) * Math.cos(b)), lo = mid[1] * Math.PI / 180 + Math.atan2(Math.sin(b) * Math.sin(rr) * Math.cos(la), Math.cos(rr) - Math.sin(la) * Math.sin(l2)), alt = 90 - distance([l2 * 57.29578, lo * 57.29578], ss) / 111.195; if (alt < 0) { c.globalAlpha = Math.min(.2, -alt / 12 * .2); c.fillRect(x, y, G, G); } }
   // Fade the drawing out at its edges, like an unfinished page.
-  c.globalAlpha = 1; c.globalCompositeOperation = 'destination-in'; let g = c.createLinearGradient(0, 0, 0, HH); g.addColorStop(0, 'transparent'); g.addColorStop(.1, '#000'); g.addColorStop(.9, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); g = c.createLinearGradient(0, 0, WW, 0); g.addColorStop(0, 'transparent'); g.addColorStop(.06, '#000'); g.addColorStop(.94, '#000'); g.addColorStop(1, 'transparent'); c.fillStyle = g; c.fillRect(0, 0, WW, HH); c.restore();
+  fade(c, WW, HH); c.restore();
   el.setAttribute('viewBox', `0 0 ${WW} ${HH}`); const P = pts.map((_, i) => X(along(d.pos, a.pos, i / 40))), D = q => q.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(''), dn = Math.round(pr.p * 40); let o = '';
   const inView = ([x, y]) => x > -WW && x < 2 * WW && y > -HH && y < 2 * HH;
   for (const s of F.sigmetsOn(f, d, a)) { const q = s.coords.map(X); if (q.length > 2 && q.every(inView)) o += `<path d="${D(q)}Z" fill="var(--red)" fill-opacity=".13" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="6 4"/>`; }
@@ -211,7 +310,7 @@ function viewLog() {
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
   ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div>
   <h3>Backup</h3><p class="soft">Flights are stored only on this phone.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
-  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Coastlines: Natural Earth.</p>`;
+  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines: Natural Earth.</p>`;
 }
 const dayYear = (t, tz) => F.dayOf(t, tz).slice(0, 4);
 const choice = (l, k, o) => `<label><span>${l}</span><select data-set="${k}">${o.map(([v, t]) => `<option value="${v}" ${S.set[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
@@ -222,7 +321,7 @@ function viewWelcome() { return `<div class="welcome"><h1>A sketchbook for the f
 function render(keep = false) {
   const f = cur(), v = $('#view'), y = scrollY, memo = $('#memo'), typing = memo && document.activeElement === memo ? [memo.value, memo.selectionStart] : null, paste = $('#paste')?.value, open = keep ? $$('details', v).map(d => d.open) : [];
   if (!f && S.tab !== 'log') S.tab = 'flight'; head(); tabs();
-  v.innerHTML = !S.list.length ? viewWelcome() : S.tab === 'log' || !f ? viewLog() : { flight: viewFlight, weather: viewWeather, notices: viewNotices, route: viewRoute }[S.tab](f);
+  v.innerHTML = !S.list.length ? viewWelcome() : S.tab === 'log' || !f ? viewLog() : { flight: viewFlight, weather: viewWeather, airport: viewAirport, notices: viewNotices, route: viewRoute }[S.tab](f);
   if (keep) { $$('details', v).forEach((d, i) => { d.open = !!open[i]; }); if (paste && $('#paste')) $('#paste').value = paste; if (typing && $('#memo')) { $('#memo').value = typing[0]; $('#memo').focus({ preventScroll: true }); $('#memo').setSelectionRange(typing[1], typing[1]); } scrollTo(0, y); } else scrollTo(0, 0);
   document.title = f && S.list.length ? `${f.number}, ${f.dep.iata} to ${f.arr.iata}` : 'JetLoc'; paint();
 }
@@ -230,6 +329,7 @@ function paint() {
   const f = cur(), sky = $('#sky'), h = $('#hero'); if (sky) { const w = sky.getBoundingClientRect().width; h.setAttribute('viewBox', `0 0 ${w} 236`);
     if (f) { const [d, a] = ends(f); paintSky(sky, { ...skyFor(f, d), night: night() }); h.innerHTML = heroSVG(f, w, d, a); } else { paintSky(sky, { alt: 5, morning: true, clouds: .3, seed: 'hello', night: night() }); const q = arc(w, .56); h.innerHTML = `<path class="ink" style="stroke-dasharray:1.5 7;stroke-width:1.9" d="${q.d}"/><g transform="translate(${q.x} ${q.y}) rotate(${q.r}) scale(1.25) translate(-60 -24)">${PLANE}</g>`; } }
   if (f && S.tab === 'route') drawMap(f);
+  if (f && S.tab === 'airport') { if (S.maps.get(ends(f)[S.end === 'dep' ? 0 : 1].icao)) drawField(f); else needMap(f); }
 }
 function tick() { const f = cur(); head(); if (!f) return; const c = $('#count'); if (c) { c.textContent = countdown(f, Date.now()); const h = $('#hero'), [d, a] = ends(f); h.innerHTML = heroSVG(f, h.getBoundingClientRect().width, d, a); } if (S.tab === 'route' && S.watch) $('#gps').innerHTML = gpsHTML(f); }
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
@@ -269,7 +369,7 @@ async function fromFlighty(form) {
   await adopt(fresh[0]); if (fresh.length > 1) toast(`${fresh.length} flights imported. The others are in the logbook.`);
 }
 function byHand(v = {}, msg = '') { S.draft = v; const d = v.dep && ap(v.dep), a = v.arr && ap(v.arr), T = (s, x) => s?.sched && x ? time(s.sched, x.tz) : '';
-  sheet.innerHTML = `<h2>${v.id ? 'Edit details' : 'Flight details'}</h2>${msg ? `<p>${esc(msg)}</p>` : ''}<form id="hand" novalidate><div class="two"><label><span>Flight number</span><input name="number" autocapitalize="characters" autocomplete="off" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" value="${esc(v.date ?? today())}"></label><label><span>From (JFK or KJFK)</span><input name="from" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(d?.iata)}"></label><label><span>To</span><input name="to" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(a?.iata)}"></label><label><span>Leaves, local time</span><input name="dt" type="time" value="${T(v.dep, d)}"></label><label><span>Lands, local time</span><input name="at" type="time" value="${T(v.arr, a)}"></label><label><span>Registration, if known</span><input name="reg" maxlength="10" autocapitalize="characters" autocomplete="off" value="${esc(v.aircraft?.reg)}"></label><label><span>Gate, if known</span><input name="gate" maxlength="8" autocomplete="off" value="${esc(v.dep?.gate)}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Save flight</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
+  sheet.innerHTML = `<h2>${v.id ? 'Edit details' : 'Flight details'}</h2>${msg ? `<p>${esc(msg)}</p>` : ''}<form id="hand" novalidate><div class="two"><label><span>Flight number</span><input name="number" autocapitalize="characters" autocomplete="off" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" value="${esc(v.date ?? today())}"></label><label><span>From (JFK or KJFK)</span><input name="from" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(d?.iata)}"></label><label><span>To</span><input name="to" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(a?.iata)}"></label><label><span>Leaves, local time</span><input name="dt" type="time" value="${T(v.dep, d)}"></label><label><span>Lands, local time</span><input name="at" type="time" value="${T(v.arr, a)}"></label><label><span>Registration, if known</span><input name="reg" maxlength="10" autocapitalize="characters" autocomplete="off" value="${esc(v.aircraft?.reg)}"></label></div><p class="soft small" style="margin-top:18px">Terminals and gates, if known</p><div class="two"><label><span>Leaves from terminal</span><input name="term" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.dep?.terminal)}"></label><label><span>Departure gate</span><input name="gate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(v.dep?.gate)}"></label><label><span>Arrives at terminal</span><input name="aterm" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.arr?.terminal)}"></label><label><span>Arrival gate</span><input name="agate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(v.arr?.gate)}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Save flight</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
 function fromHand(form) {
   const g = n => form[n].value.trim().toUpperCase(), v = S.draft ?? {}, d = F.findAirport(S.table, g('from')), a = F.findAirport(S.table, g('to')); if (!g('number')) return err('Add a flight number.'); if (!form.date.value) return err('Add the departure date.');
   if (!d || !a) return err(`JetLoc does not know the airport “${g(!d ? 'from' : 'to')}”. Use its three- or four-letter code.`); if (d === a) return err('The two airports are the same.'); if (!form.dt.value || !form.at.value) return err('Add both times, as printed on your booking.');
@@ -277,16 +377,19 @@ function fromHand(form) {
   if (at - dt < least) return err('Those times look too short for this distance. Check them against your booking.');
   const keep = (s, x, t) => ({ ...(s && ap(s) === x ? s : {}), icao: x.icao, iata: x.iata, sched: t, ...(s?.sched === t ? {} : { revised: null, runwayTime: null }) });
   const same = v.id && v.dep && ap(v.dep) === d && ap(v.arr) === a, reg = g('reg');
-  adopt({ ...v, number: g('number'), date: form.date.value, source: same && v.dep.sched === dt && v.arr.sched === at ? v.source : 'hand', status: v.status ?? 'Unknown', dep: { ...keep(v.dep, d, dt), gate: g('gate') || null }, arr: keep(v.arr, a, at), aircraft: reg ? { ...(v.aircraft?.reg === reg ? v.aircraft : {}), reg } : v.aircraft?.model ? { model: v.aircraft.model } : null, ...(v.aircraft?.reg !== (reg || undefined) ? { plane: null } : {}), ...(same ? {} : { wx: null, winds: null, hazards: null, airport: null }) });
+  adopt({ ...v, number: g('number'), date: form.date.value, source: same && v.dep.sched === dt && v.arr.sched === at ? v.source : 'hand', status: v.status ?? 'Unknown', dep: { ...keep(v.dep, d, dt), gate: g('gate') || null, terminal: g('term') || null }, arr: { ...keep(v.arr, a, at), gate: g('agate') || null, terminal: g('aterm') || null }, aircraft: reg ? { ...(v.aircraft?.reg === reg ? v.aircraft : {}), reg } : v.aircraft?.model ? { model: v.aircraft.model } : null, ...(v.aircraft?.reg !== (reg || undefined) ? { plane: null } : {}), ...(same ? {} : { wx: null, winds: null, hazards: null, airport: null }) });
 }
 const flightId = x => { const [d, a] = ends(x); return x.id ?? `${x.number.replace(/\s/g, '')}-${x.date}-${d.iata}${a.iata}`; };
 async function adopt(x) { const [d, a] = ends(x), id = flightId(x), old = S.list.find(f => f.id === id); x.dep = { ...x.dep, icao: d.icao, iata: d.iata }; x.arr = { ...x.arr, icao: a.icao, iata: a.iata }; const f = { ...old, ...x, id, checked: x.source === 'aerodatabox' && !x.id ? Date.now() : x.checked ?? old?.checked };
   S.list = [...S.list.filter(q => q.id !== id), f]; S.id = id; S.tab = 'flight'; S.end = 'dep'; await save(f); kv.set('last', id); sheet.close(); render(); navigator.storage?.persist?.(); refresh(f); }
 function sample() { const t = Math.ceil((Date.now() + 2.5 * HOUR) / (5 * MIN)) * 5 * MIN; adopt({ number: 'BA178', callsign: 'BAW178', airline: { name: 'British Airways', iata: 'BA', icao: 'BAW' }, sample: true, source: 'sample', status: 'Unknown', date: F.dayOf(t, 'America/New_York'), dep: { icao: 'KJFK', iata: 'JFK', sched: t }, arr: { icao: 'EGLL', iata: 'LHR', sched: t + 6.9 * HOUR }, aircraft: { reg: 'G-XWBA', model: 'Airbus A350-1000' } }); }
 
+async function choose(k, v) { const f = cur(); f.taxi = { ...f.taxi, [S.end]: { ...f.taxi?.[S.end], [k]: v } }; await save(f); render(true); }
+
 /* ---------- actions ---------- */
 const ACT = {
-  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, refresh: () => { S.asked = false; refresh(cur(), true); }, add: () => askAdd(), flighty: askFlighty, sample, close: () => sheet.close(),
+  tab: v => { S.tab = v; render(); $('#view').focus({ preventScroll: true }); }, end: v => { S.end = v; render(true); }, whole: v => { S.whole = !!v; render(true); },
+  runway: v => choose('runway', v || null), gate: v => { const [x, y] = v.split(',').map(Number); choose('gate', { name: cur()[S.end].gate, x, y }); }, refresh: () => { S.asked = false; refresh(cur(), true); }, add: () => askAdd(), flighty: askFlighty, sample, close: () => sheet.close(),
   byhand: () => { const f = $('#find'); byHand({ number: f.number.value.toUpperCase(), date: f.date.value }); }, edit: () => byHand(cur()), leg: v => adopt(S.choices[+v]), open: v => { S.id = v; kv.set('last', v); S.tab = 'flight'; S.end = 'dep'; render(); auto(); },
   gloss: (_, b) => { const r = b.closest('.raw'), on = b.getAttribute('aria-pressed') === 'true'; $$('button', r).forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', String(!on)); $(`#${r.id}-g`).textContent = on ? 'Tap any group to see what it means.' : b.dataset.t; },
   remove: () => { const f = cur(); sheet.innerHTML = `<h2>Remove ${esc(f.number)}?</h2><p>This deletes its saved weather, notices and your note from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallyremove">Remove flight</button><button class="link" data-act="close">Keep it</button></div>`; show(); },
