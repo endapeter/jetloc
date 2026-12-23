@@ -26,6 +26,8 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
 - `public/js/taxi.js`: reads an airport map, finds the gate and works out the likely taxi route. No DOM or network.
 - `public/js/window.js`: what a seat can see: reads the seat, works out its side, the sun on each side and the sights that pass. No DOM or network. Its data, `public/data/sights.json`, is saved for offline by the service worker.
+- `public/js/track.js`: the GPS trail: which fixes to keep, the phase of flight they show, and the runway really used, judged from position, heading and speed. No DOM or network. `app.js` keeps each trail in IndexedDB under `track:<flight id>`, apart from the flight and its backup.
+- The maps are drawn once per view and stay still. `drawLive()` moves the dot and the trail on a second SVG over them. The Route map shows the airport, the area around it or the whole route by phase; `shown()` picks the view.
 - `public/data/layouts/`: one map per airport, built by `scripts/build-layouts.mjs` from Overture Maps and listed in `layouts.json`. Left out of the service worker's file list; `airportMap()` in `app.js` fetches the two a flight needs and keeps them in IndexedDB.
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
 - `functions/_middleware.js`, `_access.js`: the access lock. It runs before every file and API route. Codes come from `ACCESS_CODES` and are swapped for a signed cookie; with no codes, a deployed site is closed and localhost is open.
@@ -40,7 +42,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
 - A new outside host in the browser needs adding to the CSP in `public/_headers`. Prefer a proxy in `functions/api/`.
 - Do not invent data. Label estimates (likely runway, taxi route, window sights, ride hint) as estimates, and say when a source is missing or old.
-- GPS position stays on the device.
+- GPS position and trails stay on the device.
 
 ## Design
 
@@ -68,7 +70,8 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
 - adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.
-- Not yet tested on a real iPhone, including GPS.
+- GPS is tested only with a simulated flight, not on a real iPhone. A web app gets no position while the phone is locked or JetLoc is in the background, so the trail has gaps there. A screen wake lock (iOS 18.4 or later for installed apps) helps.
+- The runway from GPS has not been compared with a real flight. Without an airport map, parallel runways cannot be told apart.
 
 ## Environment
 
