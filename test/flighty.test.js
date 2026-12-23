@@ -31,3 +31,4 @@ test('Flighty: airline names and codes', () => { for (const [n, want] of [['Delt
 test('Flighty: unreadable text is refused in plain words', () => {
   assert.throws(() => read('hello'), /does not look like/); assert.throws(() => read('KLM 984 on 23 Dec 2026'), /lines are missing/);
   assert.throws(() => read(KLM.replace('23 Dec', '31 Feb')), /date/); assert.throws(() => read(KLM.replace('LCY', 'QQQ')), /QQQ/); assert.throws(() => read(KLM.replace('1 hr, 5 min', '9 hr')), /do not fit/); });
+test('Flighty: a gate not given yet is left out', () => { const [f] = read(KLM.replace('Gate A8', 'Gate --')); assert.ok(!('gate' in f.arr)); assert.equal(f.arr.terminal, 'Main'); });

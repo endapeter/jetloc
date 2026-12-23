@@ -32,7 +32,7 @@ function lengthOf(lines) {
 }
 function place(lines, word) {
   const l = lines.find(x => word.test(x)), out = {}, t = l?.match(/\bTerminal\s+(.+?)(?=\s*[•·,]|\s+at\s+\d|$)/i)?.[1], g = l?.match(/\bGate\s+([\w-]+)/i)?.[1];
-  if (t) out.terminal = t; if (g) out.gate = g; return out;
+  if (t) out.terminal = t; if (/[a-z0-9]/i.test(g ?? '')) out.gate = g; return out;
 }
 
 function readOne(lines, table) {

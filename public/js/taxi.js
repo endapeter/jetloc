@@ -32,14 +32,34 @@ export function findGate(map, name, terminal) {
   return row.length && !row.some(g => gap([g.x, g.y], [row[0].x, row[0].y]) > 500) ? { gate: row[0], near: true, options: [] } : { gate: null, options: [] };
 }
 
+/** A gate worth showing. Flighty writes "--" while the airline has not given one. */
+export const knownGate = g => /[a-z0-9]/i.test(g ?? '') ? g : null;
+/** The gate for one end of a flight: the one the user picked for this gate name, if any, else the best match. */
+export function pickGate(map, side, mine) {
+  const found = findGate(map, side.gate, side.terminal), chosen = mine && side.gate && mine.name === side.gate && map.gates.find(q => q.x === mine.x && q.y === mine.y);
+  return chosen ? { gate: chosen, options: found.options } : found;
+}
+
 /* ---------- closures ---------- */
 /** Taxiways that the given notices close along their whole length. Part closures are left alone. */
 export function closedTaxiways(notices) {
   const out = new Set();
-  for (const n of notices) for (const m of String(n.raw ?? '').toUpperCase().replace(/\s+/g, ' ').matchAll(/\b(?:TWYS?|TAXIWAYS?)\s+((?:[A-Z]{1,2}\d{0,2}(?:\s*(?:,|\/|AND|&)\s*(?:TWY\s+)?)?)+)\s+(?:IS |ARE )?(?:CLSD|CLOSED)\b(?!\s*(?:BTN|BETWEEN|FM|FROM|TO|AT|N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST|FOR|EXC|EXCEPT)\b)/g))
-    for (const r of m[1].split(/\s*(?:,|\/|&|\bAND\b|\s)\s*/)) if (r && r !== 'TWY') out.add(r);
+  for (const n of notices) {
+    // Read word by word. One pattern for the whole list can take minutes to give up on a long one, which froze the page.
+    const words = String(n.raw ?? '').toUpperCase().match(/[A-Z0-9]+|[^\sA-Z0-9]/g) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      if (!/^(TWYS?|TAXIWAYS?)$/.test(words[i])) continue;
+      const refs = []; let k = i + 1, joined = true;
+      for (; k < words.length; k++) { const w = words[k];
+        if (/^(,|\/|&|AND)$/.test(w)) joined = true; else if (joined && /^(TWYS?|TAXIWAYS?)$/.test(w)) continue; else if (joined && /^[A-Z]{1,2}\d{0,2}$/.test(w)) { refs.push(w); joined = false; } else break; }
+      if (/^(IS|ARE)$/.test(words[k])) k++;
+      if (!joined && /^(CLSD|CLOSED)$/.test(words[k]) && !PART.test(words[k + 1] ?? '')) refs.forEach(r => out.add(r));
+      i = k - 1;
+    }
+  }
   return out;
 }
+const PART = /^(BTN|BETWEEN|FM|FROM|TO|AT|N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST|FOR|EXC|EXCEPT)$/;
 
 /* ---------- the network ---------- */
 const nets = new WeakMap();
