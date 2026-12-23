@@ -3,7 +3,7 @@ import * as F from './flight.js';
 import * as W from './wx.js';
 import { parseNotams, CAT_LABEL } from './notam.js';
 import { parseFlighty } from './flighty.js';
-import { readMap, findGate, closedTaxiways, taxiRoute } from './taxi.js';
+import { readMap, pickGate, knownGate, closedTaxiways, taxiRoute } from './taxi.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf } from './geo.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
@@ -43,17 +43,19 @@ async function api(path) {
   const r = await fetch(`/api/${path}`, { signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => null); if (r.status === 401) { askCode(); throw Object.assign(new Error('JetLoc needs your access code first.'), { code: 'passcode' }); } if (!r.ok || !j) throw Object.assign(new Error(j?.message ?? 'The server did not answer properly.'), { code: j?.error }); return j;
 }
+/** Gives up on something that never answers, so that a page is not left waiting for it. */
+const soon = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('No answer in time')), ms))]);
 /** The saved map of an airport, fetched once and kept for airplane mode. null means that none exists; undefined that it could not be had yet. */
 async function airportMap(icao) {
   if (S.maps.has(icao)) return S.maps.get(icao);
-  S.layouts ??= await fetch('/data/layouts.json').then(r => r.json()).catch(() => undefined);
-  const saved = await kv.get(`map:${icao}`).catch(() => null), done = raw => { const m = raw && readMap(raw); S.maps.set(icao, m); return m; };
+  S.layouts ??= await soon(fetch('/data/layouts.json').then(r => r.json()), 8000).catch(() => undefined);
+  const saved = await soon(kv.get(`map:${icao}`), 4000).catch(() => null), done = raw => { const m = raw && readMap(raw); S.maps.set(icao, m); return m; };
   if (S.layouts && !S.layouts.icao.includes(icao)) return done(null);
   if (saved && (!S.layouts || saved.v === S.layouts.v)) return done(saved.raw);
   try {
     if (!S.layouts || !navigator.onLine) throw 0;
     const r = await fetch(`/data/layouts/${icao}.json`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); if (r.status === 401) askCode(); if (!r.ok) throw 0;
-    const raw = await r.json(); await kv.set(`map:${icao}`, { v: S.layouts.v, raw }).catch(() => {}); return done(raw);
+    const raw = await r.json(); await soon(kv.set(`map:${icao}`, { v: S.layouts.v, raw }), 4000).catch(() => {}); return done(raw);
   } catch { return saved ? readMap(saved.raw) : undefined; }
 }
 async function save(f) { try { await DB.put(f); } catch { toast('This phone would not save the flight. Storage may be full.'); } }
@@ -111,7 +113,7 @@ function flightyLine(f) { if (f.source !== 'flighty') return ''; const { dep, ar
   return `<p class="soft small" style="text-align:center">Times from Flighty, imported ${ago(f.imported)}${said ? `, when it said ${esc(said)}` : ''}. Import it again if they change.${link ? `<br><a class="link" href="${esc(link)}" target="_blank" rel="noopener">Live updates on Flighty</a>` : ''}</p>`; }
 function viewFlight(f) {
   const [d, a] = ends(f), now = Date.now(), notes = F.marginNotes(f, d, a, now, { dur }), km = distance(d.pos, a.pos), dt = F.depTime(f), at = F.arrTime(f), diff = F.offsetHours(at, a.tz) - F.offsetHours(dt, d.tz), P = f.plane, info = P?.info, live = P?.live;
-  const facts = [['Terminal', f.dep.terminal], ['Gate', f.dep.gate], ['Check-in', f.dep.desk], ['Arrives at', f.arr.terminal && `Terminal ${f.arr.terminal}`], ['Arrival gate', f.arr.gate], ['Bags', f.arr.belt && `Belt ${f.arr.belt}`], ['Duration', dur(at - dt)], ['Distance', dist(km)], ['Clock change', diff ? `${diff > 0 ? '+' : '−'}${Math.abs(diff)} h` : 'None']].filter(x => x[1]);
+  const facts = [['Terminal', f.dep.terminal], ['Gate', knownGate(f.dep.gate)], ['Check-in', f.dep.desk], ['Arrives at', f.arr.terminal && `Terminal ${f.arr.terminal}`], ['Arrival gate', knownGate(f.arr.gate)], ['Bags', f.arr.belt && `Belt ${f.arr.belt}`], ['Duration', dur(at - dt)], ['Distance', dist(km)], ['Clock change', diff ? `${diff > 0 ? '+' : '−'}${Math.abs(diff)} h` : 'None']].filter(x => x[1]);
   const model = info?.type ?? f.aircraft?.model, reg = f.aircraft?.reg ?? info?.reg ?? live?.reg;
   const fresh = live && Date.now() - live.seen < 20 * MIN, near = live && nearest([live.lat, live.lon]), home = live && near && (near.a === d || near.a === a) && near.km < 8;
   return `<h1>${esc(d.city || d.iata)} to ${esc(a.city || a.iata)}</h1>
@@ -134,12 +136,17 @@ function nearest(p) { let b = null; for (const a of S.table.list) { if (Math.abs
 const catLine = c => c ? `<div class="cat ${c}">${dab('var(--c)', c)}<span>${W.CATS[c]} <span class="soft">(${c})</span></span></div>` : '';
 const rawBlock = (x, id) => `<div class="raw tele" id="${id}">${x.tokens.map((t, i) => `${/^(FM\d|BECMG|TEMPO|PROB)/.test(t.tok) && x.groups ? '\n  ' : i ? ' ' : ''}<button data-act="gloss" data-t="${esc(t.text)}" aria-pressed="false">${esc(t.tok)}</button>`).join('')}</div><p class="gloss hand" id="${id}-g" aria-live="polite">Tap any group to see what it means.</p><details><summary>Decode every group</summary><dl class="words">${x.tokens.map(t => `<dt>${esc(t.tok)}</dt><dd>${esc(t.text)}</dd>`).join('')}</dl></details>`;
 function runwayFig(a, w) {
-  if (!a.rwy.length) return ''; const r = rng(a.icao), C = 150, long = Math.max(...a.rwy.map(x => x[2])), seen = {}; let o = `<circle cx="${C}" cy="${C}" r="118" class="ink" style="opacity:.3;stroke-dasharray:1 6"/>`;
+  if (!a.rwy.length) return ''; const r = rng(a.icao), C = 150; let o = `<circle cx="${C}" cy="${C}" r="118" class="ink" style="opacity:.3;stroke-dasharray:1 6"/>`;
   for (const [t, dx, dy] of [['N', 150, 22], ['E', 283, 155], ['S', 150, 290], ['W', 17, 155]]) o += `<text class="s" x="${dx}" y="${dy}" text-anchor="middle">${t}</text>`;
-  for (const [p, q, len, , h] of a.rwy) { const k = Math.round(h / 12) % 15, n = seen[k] = (seen[k] ?? 0) + 1, t = h * Math.PI / 180, off = (n - 1) * 26 * (n % 2 ? -1 : 1) + (a.rwy.filter(x => Math.round(x[4] / 12) % 15 === k).length > 1 ? 0 : 0), L = 86 * len / long, ox = Math.cos(t) * off, oy = Math.sin(t) * off, ux = Math.sin(t), uy = -Math.cos(t), x1 = C + ox - ux * L, y1 = C + oy - uy * L, x2 = C + ox + ux * L, y2 = C + oy + uy * L;
+  for (const [p, q, x1, y1, x2, y2] of runwayLines(a)) { const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
     o += `<path class="ink" style="stroke-width:7;opacity:.18" d="${line(x1, y1, x2, y2, r, .6)}"/><path class="ink" d="${line(x1, y1, x2, y2, r, .8)}"/>`; for (const [id, x, y, s] of [[p, x1, y1, -1], [q, x2, y2, 1]]) o += `<text x="${x + ux * 13 * s}" y="${y + uy * 13 * s + 5}" text-anchor="middle">${esc(id)}</text>`; }
   if (w?.dir != null && w.spd) { const t = w.dir * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), X = C + ux * 128, Y = C + uy * 128, x = C + ux * 84, y = C + uy * 84; o += `<path class="ink" style="stroke:var(--red);stroke-width:2.4" d="${line(X, Y, x, y, r, 1)}M${x + ux * 11 - uy * 6} ${y + uy * 11 + ux * 6}L${x} ${y}L${x + ux * 11 + uy * 6} ${y + uy * 11 - ux * 6}"/>`; }
-  return `<svg class="fig" style="max-width:320px;margin-inline:auto" viewBox="0 0 300 300" role="img" aria-label="Runway layout at ${esc(a.iata)} with the wind direction">${o}</svg>`;
+  return `<svg class="fig" style="max-width:320px;margin-inline:auto" viewBox="0 0 300 300" role="img" aria-label="Runway layout at ${esc(a.iata)} with the wind direction">${o}</svg><p class="soft small">Directions and lengths only. Without a map, JetLoc cannot place the runways where they really are.</p>`;
+}
+/** Without a map only directions are known. Parallel runways still go the proper way round: left is left of the first-named heading. */
+function runwayLines(a) {
+  const long = Math.max(...a.rwy.map(x => x[2]));
+  return a.rwy.map(([p, q, len, , h]) => { const t = h * Math.PI / 180, off = { L: -26, R: 26 }[p.at(-1)] ?? 0, L = 86 * len / long, ox = 150 + Math.cos(t) * off, oy = 150 + Math.sin(t) * off, ux = Math.sin(t) * L, uy = -Math.cos(t) * L; return [p, q, ox - ux, oy - uy, ox + ux, oy + uy]; });
 }
 function trendFig(ms) { const p = ms.filter(m => m.time && m.temp != null && m.qnh).reverse(); if (p.length < 4) return ''; const t0 = p[0].time, t1 = p.at(-1).time, r = rng('trend'); if (t1 - t0 < 2 * HOUR) return '';
   const plot = (get, y, col, fmt) => { const v = p.map(get), lo = Math.min(...v), hi = Math.max(...v), sp = Math.max(hi - lo, 2), pt = p.map((m, i) => [4 + (m.time - t0) / (t1 - t0) * 232, y + 34 - (v[i] - lo) / sp * 30]); return `<path class="ink" style="stroke:${col};stroke-width:2" d="M${pt.map(q => q.map(n => n.toFixed(1)).join(' ')).join('L')}"/><circle cx="${pt.at(-1)[0]}" cy="${pt.at(-1)[1]}" r="3.5" fill="${col}"/><text x="250" y="${pt.at(-1)[1] + 5}">${fmt(v.at(-1))}</text>`; };
@@ -164,12 +171,12 @@ function viewWeather(f) {
 const short = m => S.set.dist === 'km' && m < 950 ? `${Math.round(m / 50) * 50} m` : `${(m / 1000 * { km: 1, mi: .621371, nm: .539957 }[S.set.dist]).toFixed(1)} ${S.set.dist}`;
 const listed = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`;
 /** Everything the page and the drawing need to know about one end of the trip. */
-function ground(f) {
-  const dep = S.end === 'dep', kind = dep ? 'dep' : 'arr', a = ends(f)[dep ? 0 : 1], side = f[kind], t = dep ? F.depTime(f) : F.arrTime(f), map = S.maps.get(a.icao), likely = F.likelyRunways(f, a, t, kind), g = { dep, kind, a, side, t, map, likely, closed: new Set() };
+function ground(f) { try { return survey(f); } catch (e) { console.error(e); const dep = S.end === 'dep', kind = dep ? 'dep' : 'arr', a = ends(f)[dep ? 0 : 1]; return { dep, kind, a, side: f[kind], t: dep ? F.depTime(f) : F.arrTime(f), map: null, broken: true, likely: null, closed: new Set() }; } }
+function survey(f) {
+  const dep = S.end === 'dep', kind = dep ? 'dep' : 'arr', a = ends(f)[dep ? 0 : 1], side = { ...f[kind], gate: knownGate(f[kind].gate) }, t = dep ? F.depTime(f) : F.arrTime(f), map = S.maps.get(a.icao), likely = F.likelyRunways(f, a, t, kind), g = { dep, kind, a, side, t, map, likely, closed: new Set() };
   if (!map) return g;
   g.ends = map.runways.flatMap(r => r.ids); g.closed = closedTaxiways(F.noticesFor(f, a, kind).filter(n => n.active));
-  const mine = f.taxi?.[kind] ?? {}, found = findGate(map, side.gate, side.terminal), chosen = mine.gate?.name === side.gate && map.gates.find(q => q.x === mine.gate.x && q.y === mine.gate.y);
-  Object.assign(g, chosen ? { gate: chosen, options: found.options } : found); g.picked = g.ends.includes(mine.runway) ? mine.runway : null;
+  const mine = f.taxi?.[kind] ?? {}; Object.assign(g, pickGate(map, side, mine.gate)); g.picked = g.ends.includes(mine.runway) ? mine.runway : null;
   const go = runway => taxiRoute(map, { gate: g.gate, runway, kind, closed: g.closed }), able = (likely?.ids ?? []).filter(i => g.ends.includes(i));
   if (g.picked) { g.runway = g.picked; g.route = g.gate ? go(g.runway) : null; }
   else if (g.gate) { const r = able.map(go).filter(Boolean).sort((x, y) => x.metres - y.metres); g.route = r[0] ?? null; g.runway = g.route?.runway ?? able[0]; g.several = able.length > 1; }
@@ -201,9 +208,9 @@ function viewAirport(f) {
   <p class="soft">${esc(a.name)}, ${Math.abs(a.elev).toLocaleString('en-US')} ft ${a.elev < 0 ? 'below' : 'above'} sea level</p>
   ${map ? `${zoom ? `<div class="pick small-pick"><button data-act="whole" data-v="" aria-pressed="${!S.whole}">My route</button><button data-act="whole" data-v="1" aria-pressed="${S.whole}">Whole airport</button></div>` : ''}<div class="map field"><canvas id="ground"></canvas><svg id="field" role="img" aria-label="Sketch map of ${esc(a.name)}${g.route ? ', with a likely taxi route' : ''}"></svg></div>
   <h2 class="tight">${dep ? 'Taxiing out' : 'Taxiing in'}</h2>${taxiText(g)}`
-    : map === null ? '<p class="soft">There is no detailed map of this airport yet, so here are just its runways.</p>' : `<p class="soft" id="nomap">${navigator.onLine ? 'Fetching the airport map…' : 'The map of this airport is not saved yet. It will come with the next refresh.'}</p>`}
-  ${rule('w2')}<h2>Runways</h2>${why}${map ? `<div class="ends-pick" role="group" aria-label="Runway for the taxi route">${g.ends.map(i => `<button data-act="runway" data-v="${esc(i)}" aria-pressed="${i === g.runway}">${esc(i)}${likely?.ids.includes(i) ? '<small>likely</small>' : ''}</button>`).join('')}</div><p class="soft small">Tap a runway to redraw the taxi route${g.picked ? `, or <button class="link" data-act="runway" data-v="">go back to JetLoc’s guess</button>` : ''}.</p>` : ''}
-  ${runwayFig(a, m?.wind)}
+    : g.broken ? '<p class="soft">JetLoc could not draw this map, so here are just its runways.</p>' : map === null ? '<p class="soft">There is no detailed map of this airport yet, so here are just its runways.</p>' : `<p class="soft" id="nomap">${navigator.onLine ? 'Fetching the airport map…' : 'The map of this airport is not saved yet. It will come with the next refresh.'}</p>`}
+  ${rule('w2')}<h2>Runways</h2>${why}${g.gate ? `<div class="ends-pick" role="group" aria-label="Runway for the taxi route">${g.ends.map(i => `<button data-act="runway" data-v="${esc(i)}" aria-pressed="${i === g.runway}">${esc(i)}${likely?.ids.includes(i) ? '<small>likely</small>' : ''}</button>`).join('')}</div><p class="soft small">Tap a runway to redraw the taxi route${g.picked ? `, or <button class="link" data-act="runway" data-v="">go back to JetLoc’s guess</button>` : ''}.</p>` : ''}
+  ${map ? '' : runwayFig(a, m?.wind)}
   ${ends_.length ? `<table class="num"><tr><th>Runway</th><th>Length</th><th>Along</th><th>Across</th></tr>${ends_.map(x => `<tr><td>${esc(x.id)}</td><td>${x.len.toLocaleString('en-US')} ft</td><td>${m.wind.dir === null ? 'variable' : `${Math.abs(x.head)} kt ${x.head >= 0 ? 'head' : 'tail'}`}</td><td>${x.cross} kt${x.from ? ` ${x.from}` : ''}</td></tr>`).join('')}</table>` : ''}
   ${atis.length ? `${rule('w3')}<h2>ATIS</h2>${atis.map(x => `<h3>Information ${esc(x.code)}${x.type !== 'combined' ? `, ${x.type === 'arr' ? 'arrivals' : 'departures'}` : ''}</h3><p class="raw tele">${esc(x.text)}</p><p class="soft small">Updated ${ago(x.updated)}.</p>`).join('')}` : ''}
   ${a.freq.length ? `${rule('w4')}<h2>Listen in</h2><table class="num">${Object.entries(Object.groupBy(a.freq, x => x[0])).map(([k, v]) => `<tr><td>${k}</td><td>${v.map(x => x[1]).join(', ')}</td></tr>`).join('')}</table><p class="soft small">Published frequencies from OurAirports. Some may have changed.</p>` : ''}
@@ -211,7 +218,7 @@ function viewAirport(f) {
 }
 async function drawField(f) {
   const el = $('#field'), cv = $('#ground'); if (!el) return;
-  const g = ground(f), { map, route: rt, dep } = g, [c, WW, HH] = fit(cv), css = getComputedStyle(document.documentElement), v = n => css.getPropertyValue(n).trim(), nite = night(), r = rng(g.a.icao), whole = S.whole || !rt;
+  const g = ground(f), { map, route: rt, dep } = g; if (!map) return; const [c, WW, HH] = fit(cv), css = getComputedStyle(document.documentElement), v = n => css.getPropertyValue(n).trim(), nite = night(), r = rng(g.a.icao), whole = S.whole || !rt;
   const lead = rt && rt.roll.map((p, i) => { const [s, e] = rt.roll, L = Math.hypot(e[0] - s[0], e[1] - s[1]) || 1, k = Math.min(1, 700 / L); return i === (dep ? 1 : 0) ? dep ? [s[0] + (e[0] - s[0]) * k, s[1] + (e[1] - s[1]) * k] : [e[0] + (s[0] - e[0]) * k, e[1] + (s[1] - e[1]) * k] : p; });
   const span = whole ? [...map.runways.flatMap(x => x.pts), ...map.gates.map(q => [q.x, q.y])] : [...rt.pts, rt.stand[0], ...lead], xs = span.map(p => p[0]), ys = span.map(p => p[1]), mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
   const k = Math.min((WW - 76) / Math.max(400, Math.max(...xs) - Math.min(...xs)), (HH - 84) / Math.max(400, Math.max(...ys) - Math.min(...ys))), X = p => [WW / 2 + (p[0] - mx) * k, HH / 2 + (p[1] - my) * k];
@@ -241,6 +248,8 @@ async function drawField(f) {
   const named = new Map(); for (const b of map.blocks) { const n = b.name.match(/\b(Terminal|Concourse|Pier|Satellite)\s+([A-Z]|\d{1,2}[A-Z]?)\b/i); if (!n) { const p = b.name.match(/^([A-Z])-pier$/i); if (p) named.set(p[1], b); continue; } named.set(`${/^t/i.test(n[1]) ? 'T' : ''}${n[2]}`, b); }
   for (const [n, b] of named) { const xs = b.ring.map(p => p[0]), ys = b.ring.map(p => p[1]), [x, y] = X([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]); label(n, x, y + 5, 'sb', 9); }
   const step = [100, 200, 500, 1000, 2000].find(m => m * k > 44) ?? 2000; o += `<path class="ink" d="${line(16, HH - 12, 16 + step * k, HH - 12, r, .5)}M16 ${HH - 16}v8M${16 + step * k} ${HH - 16}v8"/><text class="sb" x="16" y="${HH - 20}">${step < 1000 ? `${step} m` : `${step / 1000} km`}</text><path class="ink" d="M${WW - 22} 40V18m-5 7 5-8 5 8"/><text class="sb" x="${WW - 22}" y="56" text-anchor="middle">N</text>`;
+  // The wind blows the way the arrow points.
+  const w = F.metarOf(f, g.a.icao)?.wind; if (w?.dir != null && w.spd) o += `<path class="ink" style="stroke:var(--blue);stroke-width:2.2" transform="translate(${WW - 22} ${HH - 24}) rotate(${w.dir})" d="M0 -15V15M-5 8L0 15 5 8"/><text class="sb" x="${WW - 44}" y="${HH - 12}" text-anchor="end">Wind ${w.spd} kt</text>`;
   el.innerHTML = o;
 }
 /** Shows the map as soon as it is there, without holding up the page. */
@@ -321,7 +330,9 @@ function viewWelcome() { return `<div class="welcome"><h1>A sketchbook for the f
 function render(keep = false) {
   const f = cur(), v = $('#view'), y = scrollY, memo = $('#memo'), typing = memo && document.activeElement === memo ? [memo.value, memo.selectionStart] : null, paste = $('#paste')?.value, open = keep ? $$('details', v).map(d => d.open) : [];
   if (!f && S.tab !== 'log') S.tab = 'flight'; head(); tabs();
-  v.innerHTML = !S.list.length ? viewWelcome() : S.tab === 'log' || !f ? viewLog() : { flight: viewFlight, weather: viewWeather, airport: viewAirport, notices: viewNotices, route: viewRoute }[S.tab](f);
+  // A page that fails must say so. Leaving the old one up under a new tab looks like a dead button.
+  let html; try { html = !S.list.length ? viewWelcome() : S.tab === 'log' || !f ? viewLog() : { flight: viewFlight, weather: viewWeather, airport: viewAirport, notices: viewNotices, route: viewRoute }[S.tab](f); } catch (e) { console.error(e); html = '<h1>Sorry</h1><p>JetLoc could not draw this page. Your flight is still saved. Try refreshing it, or look at another tab.</p>'; }
+  v.innerHTML = html;
   if (keep) { $$('details', v).forEach((d, i) => { d.open = !!open[i]; }); if (paste && $('#paste')) $('#paste').value = paste; if (typing && $('#memo')) { $('#memo').value = typing[0]; $('#memo').focus({ preventScroll: true }); $('#memo').setSelectionRange(typing[1], typing[1]); } scrollTo(0, y); } else scrollTo(0, 0);
   document.title = f && S.list.length ? `${f.number}, ${f.dep.iata} to ${f.arr.iata}` : 'JetLoc'; paint();
 }
@@ -369,7 +380,7 @@ async function fromFlighty(form) {
   await adopt(fresh[0]); if (fresh.length > 1) toast(`${fresh.length} flights imported. The others are in the logbook.`);
 }
 function byHand(v = {}, msg = '') { S.draft = v; const d = v.dep && ap(v.dep), a = v.arr && ap(v.arr), T = (s, x) => s?.sched && x ? time(s.sched, x.tz) : '';
-  sheet.innerHTML = `<h2>${v.id ? 'Edit details' : 'Flight details'}</h2>${msg ? `<p>${esc(msg)}</p>` : ''}<form id="hand" novalidate><div class="two"><label><span>Flight number</span><input name="number" autocapitalize="characters" autocomplete="off" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" value="${esc(v.date ?? today())}"></label><label><span>From (JFK or KJFK)</span><input name="from" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(d?.iata)}"></label><label><span>To</span><input name="to" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(a?.iata)}"></label><label><span>Leaves, local time</span><input name="dt" type="time" value="${T(v.dep, d)}"></label><label><span>Lands, local time</span><input name="at" type="time" value="${T(v.arr, a)}"></label><label><span>Registration, if known</span><input name="reg" maxlength="10" autocapitalize="characters" autocomplete="off" value="${esc(v.aircraft?.reg)}"></label></div><p class="soft small" style="margin-top:18px">Terminals and gates, if known</p><div class="two"><label><span>Leaves from terminal</span><input name="term" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.dep?.terminal)}"></label><label><span>Departure gate</span><input name="gate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(v.dep?.gate)}"></label><label><span>Arrives at terminal</span><input name="aterm" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.arr?.terminal)}"></label><label><span>Arrival gate</span><input name="agate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(v.arr?.gate)}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Save flight</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
+  sheet.innerHTML = `<h2>${v.id ? 'Edit details' : 'Flight details'}</h2>${msg ? `<p>${esc(msg)}</p>` : ''}<form id="hand" novalidate><div class="two"><label><span>Flight number</span><input name="number" autocapitalize="characters" autocomplete="off" value="${esc(v.number)}"></label><label><span>Departure date</span><input name="date" type="date" value="${esc(v.date ?? today())}"></label><label><span>From (JFK or KJFK)</span><input name="from" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(d?.iata)}"></label><label><span>To</span><input name="to" maxlength="4" autocapitalize="characters" autocomplete="off" value="${esc(a?.iata)}"></label><label><span>Leaves, local time</span><input name="dt" type="time" value="${T(v.dep, d)}"></label><label><span>Lands, local time</span><input name="at" type="time" value="${T(v.arr, a)}"></label><label><span>Registration, if known</span><input name="reg" maxlength="10" autocapitalize="characters" autocomplete="off" value="${esc(v.aircraft?.reg)}"></label></div><p class="soft small" style="margin-top:18px">Terminals and gates, if known</p><div class="two"><label><span>Leaves from terminal</span><input name="term" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.dep?.terminal)}"></label><label><span>Departure gate</span><input name="gate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(knownGate(v.dep?.gate))}"></label><label><span>Arrives at terminal</span><input name="aterm" maxlength="12" autocapitalize="characters" autocomplete="off" value="${esc(v.arr?.terminal)}"></label><label><span>Arrival gate</span><input name="agate" maxlength="8" autocapitalize="characters" autocomplete="off" value="${esc(knownGate(v.arr?.gate))}"></label></div><p class="err" id="err" hidden></p><div class="row acts"><button class="btn solid">Save flight</button><button type="button" class="link" data-act="close">Cancel</button></div></form>`; show(); }
 function fromHand(form) {
   const g = n => form[n].value.trim().toUpperCase(), v = S.draft ?? {}, d = F.findAirport(S.table, g('from')), a = F.findAirport(S.table, g('to')); if (!g('number')) return err('Add a flight number.'); if (!form.date.value) return err('Add the departure date.');
   if (!d || !a) return err(`JetLoc does not know the airport “${g(!d ? 'from' : 'to')}”. Use its three- or four-letter code.`); if (d === a) return err('The two airports are the same.'); if (!form.dt.value || !form.at.value) return err('Add both times, as printed on your booking.');
