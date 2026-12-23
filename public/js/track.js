@@ -1,0 +1,105 @@
+// The GPS trail: which fixes to keep, which part of the flight they show, and which runway was really used.
+// No DOM and no network. A saved point is [time, lat, lon, altitude m, speed m/s, heading, accuracy m].
+import { distance, bearing } from './geo.js';
+
+const MIN = 6e4, M = 111195, KM_FIELD = 9;
+const turn = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+const pos = p => [p[1], p[2]];
+const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
+/** Metres east and south of an airport, as the airport maps use. */
+export const local = (ap, [lat, lon]) => [(((lon - ap.pos[1]) % 360 + 540) % 360 - 180) * M * Math.cos(ap.pos[0] * Math.PI / 180), (ap.pos[0] - lat) * M];
+/** The way back from map metres to a position. */
+export const globe = (ap, [x, y]) => [ap.pos[0] - y / M, ap.pos[1] + x / (M * Math.cos(ap.pos[0] * Math.PI / 180))];
+const above = (ap, alt) => alt === null ? null : alt - ap.elev * .3048;
+
+/** One reading from the browser as a point. Speed and heading are worked out from the last point when the phone leaves them out. */
+export function reading({ coords: c, timestamp }, prev, now = Date.now()) {
+  const lat = num(c.latitude), lon = num(c.longitude); if (lat === null || lon === null) return null;
+  const t = Math.abs((num(timestamp) ?? 0) - now) < 10 * MIN ? timestamp : now;
+  let spd = num(c.speed), hdg = num(c.heading); if (spd < 0) spd = null; if (hdg < 0) hdg = null;
+  if (prev && t > prev[0] && t - prev[0] < MIN) {
+    const m = distance(pos(prev), [lat, lon]) * 1000, clear = m > Math.max(15, ((num(c.accuracy) ?? 0) + prev[6]) / 2);
+    if (spd === null && t - prev[0] >= 900 && clear) spd = m / (t - prev[0]) * 1000;
+    if (hdg === null && clear) hdg = bearing(pos(prev), [lat, lon]);
+  }
+  const r = (v, k) => v === null ? null : Math.round(v * k) / k;
+  return [Math.round(t), r(lat, 1e6), r(lon, 1e6), r(num(c.altitude), 1), r(spd, 10), r(hdg, 1), Math.round(num(c.accuracy) ?? 0)];
+}
+
+/** Faster than any airliner, even in a strong jet stream, so one of the two points must be wrong. */
+const leap = (a, b) => distance(pos(a), pos(b)) * 1000 > Math.max(2, Math.abs(b[0] - a[0]) / 1000) * 360 + a[6] + b[6];
+/** Lets a sound fix through. A sudden jump has to be repeated before it is believed. */
+export function sieve() {
+  let last = null, odd = [];
+  return p => {
+    if (last && p[0] < last[0]) return false;
+    if (!last || !leap(last, p)) { last = p; odd = []; return true; }
+    odd = odd.length && leap(odd.at(-1), p) ? [p] : [...odd, p]; if (odd.length < 4) return false;
+    last = p; odd = []; return true;
+  };
+}
+
+/** Whether a fix adds anything to the trail: close together on the ground, far apart in the cruise. */
+export function worth(last, p) {
+  if (p[6] > 300) return false; if (!last) return true; if (p[0] <= last[0]) return false;
+  const m = distance(pos(last), pos(p)) * 1000, v = p[4] ?? 0, bent = last[5] !== null && p[5] !== null && v > 3 && turn(last[5], p[5]) > 6;
+  if (v < 40) return m > Math.max(bent ? 6 : 12, p[6] * .7);
+  if (v < 130) return m > (bent ? 60 : 120);
+  return m > (bent ? 600 : 2500);
+}
+/** The phone was asleep or lost sight of the sky between these points. */
+export const gap = (a, b) => b[0] - a[0] > 75e3 && distance(pos(a), pos(b)) > .5;
+
+/**
+ * Which part of the flight a fix shows: 'taxi-out', 'climb', 'cruise', 'approach' or 'taxi-in'.
+ * null means that the phone is not on this flight, such as at home. was: the last answer, which keeps the edges from flickering.
+ */
+export function phaseOf(p, dep, arr, was = null) {
+  const dd = distance(pos(p), dep.pos), da = distance(pos(p), arr.pos), whole = distance(dep.pos, arr.pos), out = dd <= da, ap = out ? dep : arr, d = Math.min(dd, da);
+  const agl = above(ap, p[3]), v = p[4] ?? 0, ground = out ? 'taxi-out' : 'taxi-in', air = out ? 'climb' : 'approach';
+  if (d < KM_FIELD && v < (was === ground ? 95 : 60) && (agl === null ? v < (was === ground ? 80 : 60) : agl < 120)) return ground;
+  if (v < 50 && (agl === null || agl < 900)) return null;
+  const edge = Math.min(out ? 60 : 75, whole * .35); return d < edge * (was === air ? 1.12 : 1) ? air : 'cruise';
+}
+
+/** Both ends of every runway, as a start point, a unit vector along it and its length. */
+const directions = map => map.runways.flatMap(r => { const a = r.pts[0], b = r.pts.at(-1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  return [{ id: r.ids[0], s: a, u, L, width: r.width }, { id: r.ids[1], s: b, u: [-u[0], -u[1]], L, width: r.width }]; })
+  .map(e => ({ ...e, hdg: (Math.atan2(e.u[0], -e.u[1]) * 180 / Math.PI + 360) % 360 }));
+
+/**
+ * The runway that the GPS trail points to. points: the trail, oldest first, ending with the newest fix.
+ * stage: 'lined' (waiting or starting on it), 'approach' (flying down to it) or 'used' (took off from it or landed on it).
+ * Several ids mean that the trail fits them all. Without a map only headings are known, so parallel runways cannot be told apart.
+ */
+export function runwayUsed(map, ap, points, kind) {
+  const near = points.filter(p => p[6] <= 150 && Math.abs(p[1] - ap.pos[0]) < .35 && distance(pos(p), ap.pos) < (kind === 'dep' ? 14 : 30)); if (!near.length) return null;
+  const now = points.at(-1)[0], dirs = map?.runways.length ? directions(map) : null;
+  const fits = near.map(p => {
+    const [, , , alt, v0, h, acc] = p, v = v0 ?? 0, agl = above(ap, alt); if (h === null) return [];
+    if (!dirs) { if (v < 45 || distance(pos(p), ap.pos) > (kind === 'dep' ? 7 : 15) || agl !== null && agl > 900) return [];
+      return ap.rwy.flatMap(([a, b, , , hdg]) => [[a, hdg], [b, (hdg + 180) % 360]]).filter(([, x]) => turn(x, h) < 9).map(([id]) => ({ id, off: 0, stage: kind === 'dep' || agl !== null && agl < 60 ? 'used' : 'approach' })); }
+    const [x, y] = local(ap, pos(p));
+    return dirs.flatMap(e => {
+      const dx = x - e.s[0], dy = y - e.s[1], at = dx * e.u[0] + dy * e.u[1], off = Math.abs(dx * e.u[1] - dy * e.u[0]), t = turn(e.hdg, h), hit = stage => [{ id: e.id, off, stage }];
+      const on = at > -150 && at < e.L + 150 && off < e.width / 2 + 20 + Math.min(acc, 40) && t < 13;
+      if (kind === 'dep') {
+        if (on && v >= 35) return hit('used');
+        if (v >= 60 && at > e.L * .5 && at < e.L + 9000 && off < 120 + Math.max(0, at - e.L) * .05 && t < 9 && (agl === null || agl < 1300)) return hit('used');
+        return on && at < e.L * .35 ? hit('lined') : [];
+      }
+      if (on && v >= 25 && (agl === null || agl < 60)) return hit('used');
+      return v >= 45 && at > -25000 && at < e.L * .3 && off < 110 + Math.max(0, -at) * .035 && t < 10 && (agl === null || agl < 350 + Math.max(0, -at) * .11) ? hit('approach') : [];
+    });
+  });
+  const best = (stage, least) => {
+    const i = fits.findLastIndex(f => f.some(x => x.stage === stage)); if (i < 0) return null;
+    if (stage !== 'used' && now - near[i][0] > MIN) return null;
+    const sum = new Map(); let n = 0; for (let k = i; k >= 0 && n < 8 && near[i][0] - near[k][0] < 3 * MIN; k--) { const l = fits[k].filter(x => x.stage === stage); if (!l.length) continue; n++; for (const x of l) { const s = sum.get(x.id) ?? sum.set(x.id, { n: 0, off: 0 }).get(x.id); s.n++; s.off += x.off; } }
+    if (n < least) return null;
+    // A runway that only some of the fixes suit, such as one that crosses, drops out.
+    const l = [...sum].filter(([, s]) => s.n >= n * .7).map(([id, s]) => ({ id, off: s.off / s.n })).sort((a, b) => a.off - b.off); if (!l.length) return null;
+    return { ids: l.filter(x => x.off - l[0].off < 40).map(x => x.id), stage, t: near[i][0] };
+  };
+  return best('used', 2) ?? (kind === 'dep' ? best('lined', 1) : best('approach', 3));
+}
