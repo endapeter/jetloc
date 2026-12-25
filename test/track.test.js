@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe } from '../public/js/track.js';
+import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe, jot, logLines } from '../public/js/track.js';
 import { readMap } from '../public/js/taxi.js'; import { offset, distance } from '../public/js/geo.js';
 const read = p => JSON.parse(fs.readFileSync(new URL(`../public/data/${p}.json`, import.meta.url))), rows = read('airports');
 const ap = i => { const r = rows.find(x => x[0] === i); return { icao: i, iata: r[1], pos: [r[5], r[6]], elev: r[7], rwy: r[9] }; }, map = i => readMap(read(`layouts/${i}`));
@@ -45,3 +45,9 @@ test('a runway only flown towards is forgotten after turning away', () => { cons
 test('close parallel runways are told apart', () => { const a = ap('KSFO'), m = map('KSFO'); for (const id of ['28L', '28R', '1L', '1R']) { assert.deepEqual(runwayUsed(m, a, run(a, m, id, { from: 100, to: 1500, v: 60 }), 'dep').ids, [id]); assert.deepEqual(runwayUsed(m, a, run(a, m, id, { from: -12000, to: -2000, v: 72, alt: at => -at * .052 }), 'arr').ids, [id]); } });
 test('without a map, parallel runways stay a choice', () => assert.deepEqual(runwayUsed(null, AMS, run(AMS, map('EHAM'), '36C', { from: 100, to: 1600, v: 60 }), 'dep').ids.sort(), ['36C', '36L', '36R']));
 test('no trail, or a trail elsewhere, gives nothing', () => { assert.equal(runwayUsed(null, AMS, [], 'dep'), null); assert.equal(runwayUsed(map('EHAM'), AMS, [[T, 10, 10, 9000, 250, 90, 10]], 'dep'), null); });
+test('the GPS log folds repeats, shows gaps and holds no position', () => {
+  const l = []; jot(l, 'start', T); for (let i = 0; i < 500; i++) jot(l, 'error', T + i * 5000, { d: 'unknown' }); assert.equal(l.length, 2); assert.equal(l[1].n, 500); assert.equal(l[1].to, T + 499 * 5000);
+  const t = T + 3e6; for (let i = 0; i < 600; i++) { jot(l, 'fix', t + i * 1000, { acc: 10 + i % 5 }); if (i % 3 === 0) jot(l, 'coarse', t + i * 1000, { acc: 900 }); } assert.equal(l.length, 4); assert.deepEqual([l[2].best, l[2].worst, l[2].n], [10, 14, 600]);
+  jot(l, 'fix', t + 9e5, { acc: 12 }); assert.equal(l.length, 5); jot(l, 'hide', t + 9e5); jot(l, 'show', t + 91e4); jot(l, 'fix', t + 91e4, { acc: 8 }); assert.equal(l.length, 8);
+  const lines = logLines(l); assert.equal(lines[0][0], '2026-12-23 13:30:00Z'); assert.match(lines[1].join(' '), /^13:30:00–14:11:35Z Phone could not get a position, 500 times: unknown$/); assert.match(lines[2][1], /600 readings, accurate to 10 to 14 m/); for (const e of l) assert.ok(!('lat' in e) && !Array.isArray(e.d)); });
+test('the GPS log stays small', () => { const l = []; for (let i = 0; i < 2000; i++) jot(l, i % 2 ? 'hide' : 'show', T + i * 1000); assert.equal(l.length, 400); assert.equal(l.at(-1).t, T + 1999e3); });

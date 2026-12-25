@@ -6,13 +6,13 @@ import { parseFlighty } from './flighty.js';
 import { readMap, pickGate, knownGate, closedTaxiways, taxiRoute } from './taxi.js';
 import { readSeat, seatSide, sunBySide, sights } from './window.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf, offset } from './geo.js';
-import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe } from './track.js';
+import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe, jot, logLines } from './track.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const HOUR = 36e5, MIN = 6e4;
-const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km', awake: true }, busy: false, table: null, gps: null, watch: null, tracks: new Map(), frames: {}, view: null, phase: null, showAll: false, maps: new Map(), whole: false };
+const S = { list: [], id: null, tab: 'flight', end: 'dep', set: { theme: 'auto', temp: 'C', dist: 'km', awake: true }, busy: false, table: null, gps: null, watch: null, tracks: new Map(), logs: new Map(), look: null, frames: {}, view: null, phase: null, showAll: false, maps: new Map(), whole: false };
 const cur = () => S.list.find(f => f.id === S.id) ?? null;
 const ends = f => [ap(f.dep), ap(f.arr)];
 const ap = s => F.findAirport(S.table, s.icao) ?? F.findAirport(S.table, s.iata);
@@ -370,26 +370,61 @@ function seenRunway(f, kind) {
 const either = l => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} or ${l.at(-1)}`;
 function seenText(s, kind) { const id = `<strong>${esc(either(s.ids))}</strong>`; return s.stage === 'used' ? kind === 'arr' ? `You landed on runway ${id}.` : S.phase === 'taxi-out' ? `You are taking off on runway ${id}.` : `You took off from runway ${id}.` : s.stage === 'lined' ? `You seem to be lined up on runway ${id}.` : `You seem to be coming in to runway ${id}.`; }
 
+/** The GPS log of a flight, opened like its trail. It says when the phone found a position or failed to, never where. */
+function openLog(id) {
+  let g = S.logs.get(id); if (!g) S.logs.set(id, g = { list: [], loaded: false, dirty: false, saved: 0 });
+  if (!g.loaded) g.loading ??= kv.get(`gpslog:${id}`).then(old => { g.list = [...(Array.isArray(old) ? old : []), ...g.list]; g.loaded = true; if (S.id === id && g.list.length) showNow(true); }).catch(() => { g.loading = null; });
+  return g;
+}
+function note(k, more, id = S.rec) { if (!id) return; const g = openLog(id); jot(g.list, k, Date.now(), more); g.dirty = true; saveLog(!/^(fix|coarse|jump)$/.test(k), id); }
+async function saveLog(now = false, id = S.rec) {
+  const g = S.logs.get(id); if (!g?.loaded || !g.dirty || !now && Date.now() - g.saved < 15000) return; g.dirty = false; g.saved = Date.now();
+  try { await kv.set(`gpslog:${id}`, g.list); } catch { g.dirty = true; }
+}
+const logRows = f => logLines(openLog(f.id).list).map(([t, x]) => `<dt>${esc(t)}</dt><dd>${esc(x)}</dd>`).join('');
+const logHTML = f => openLog(f.id).list.length ? `<details id="gpslog"><summary>GPS log</summary><p class="soft small">What your phone told JetLoc, in UTC. It holds no positions and stays on this phone unless you copy it.</p><dl class="words log">${logRows(f)}</dl><button class="btn" data-act="copylog">Copy the log</button></details>` : '';
+
+/** How long something has lasted, to the second while it is short. */
+const spell = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 600 ? `${Math.floor(s / 60)} min ${s % 60} s` : dur(ms); };
+const STALE = 30000;
+/** The live state of the search: how long it has run, what the phone last said, and when the last position came. */
+function lookHTML() {
+  const l = S.look; if (!l) return ''; const now = Date.now(), p = S.gps?.p, e = l.err;
+  if (l.blocked) return '<p class="err">Location is blocked for JetLoc. Allow it in your phone’s settings, then come back here.</p>';
+  if (p && now - p[0] <= STALE) return '';
+  // Counted from the last position or from the last new start, whichever is later.
+  const from = Math.max(l.since, p?.[0] ?? 0), long = now - from;
+  return `<p class="hand">Still searching: ${spell(long)}${l.back && from === l.since ? ' since you came back to JetLoc' : ''}.</p>
+  <p class="soft small">${p ? `Last position ${spell(now - p[0])} ago, at ${zulu(p[0])}.` : 'No position yet since GPS was started.'} ${e ? `${spell(now - e.t)} ago your phone said it ${e.code === 3 ? 'had no answer yet' : 'could not get a position'}. JetLoc is still listening.` : 'Your phone has not reported a problem.'}</p>
+  <p class="soft small">${long < 5 * MIN ? 'Hold the phone against a window and keep JetLoc on the screen. A first position can take several minutes in flight.' : 'To check the phone itself, open Apple’s Compass app at the same window for a few minutes. If it shows no coordinates either, there is no signal here. Coming back to JetLoc starts a new search.'}</p>`;
+}
+/** Runs every second, and touches the page only where something has changed. */
+function pulse() {
+  const el = $('#look'), f = cur(); if (!el || !f || S.rec !== f.id || document.visibilityState !== 'visible') return; const h = lookHTML();
+  const g = openLog(f.id), rows = $('#gpslog[open] .log'), seen = `${g.list.length}|${g.list.at(-1)?.to}`; if (rows && rows.dataset.k !== seen) { rows.dataset.k = seen; rows.innerHTML = logRows(f); }
+  if (el.dataset.h === h) return;
+  const flip = !el.dataset.h !== !h; el.dataset.h = h; el.innerHTML = h; if (flip) showNow();
+}
+
 function gpsBlock(f) { return `<div id="now">${nowHTML(f)}</div><div id="gps">${gpsHTML(f)}</div>`; }
 /** The figures, which change every second. The buttons are kept apart, so that a tap is never lost to a redraw. */
 function nowHTML(f) {
-  const p = fixFor(f); if (!p) return ''; const [t, la, lo, alt, spd, hdg, acc] = p, at = [la, lo], old = Date.now() - t > 30000, n0 = v => Math.round(v).toLocaleString('en-US'), [, a] = ends(f);
+  const p = fixFor(f); if (!p) return ''; const [t, la, lo, alt, spd, hdg, acc] = p, at = [la, lo], old = Date.now() - t > STALE, n0 = v => Math.round(v).toLocaleString('en-US'), [, a] = ends(f);
   const box = (l, big, small) => `<div class="${old ? 'stale' : ''}"><span class="soft small">${l}</span><b>${big ?? 'n/a'}</b>${big && small ? `<i class="soft">${small}</i>` : ''}</div>`, moving = hdg !== null && spd > 1.5;
   const speed = spd !== null && [`${n0(spd * 1.94384)} kt`, `${n0(spd * 3.6)} km/h`], height = alt !== null && [`${n0(Math.round(alt * 3.28084 / 100) * 100 + 0)} ft`, `${n0(Math.round(alt / 10) * 10 + 0)} m`], way = moving && [`${String(Math.round(hdg) % 360).padStart(3, '0')}°`, ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(hdg / 45) % 8]];
   const lined = ['dep', 'arr'].map(k => [k, seenRunway(f, k)]).filter(([k, s]) => s && (k === 'dep' ? /taxi-out|climb/ : /approach|taxi-in/).test(S.phase));
   const near = S.near && Date.now() - S.near.t < 5000 ? S.near : S.near = { t: Date.now(), ...nearest(at) }, s = sun(at, Date.now());
   return `<div class="gps num">${box('Ground speed', ...(speed || []))}${box('Altitude', ...(height || []))}${box('Heading', ...(way || []))}</div>
-  ${lined.map(([k, x]) => `<p class="lede">${seenText(x, k)}</p>`).join('')}<p>${near.a && !S.phase?.startsWith('taxi') ? `Nearest airport: ${esc(near.a.city)} (${near.a.iata}), ${dist(near.km)} away${hdg !== null ? `, to the ${sideOf(hdg, bearing(at, near.a.pos)).replace('ahead', 'front').replace('behind', 'rear')}` : ''}. ` : ''}${S.phase === 'taxi-in' ? '' : `${dist(distance(at, a.pos))} to ${a.iata}. `}${s.alt > 0 ? `Sun ${Math.round(s.alt)}° above the horizon.` : 'The sun is down.'}</p><p class="soft small">${old ? `No new fix since ${time(t, 'UTC')}Z, ${ago(t)}. Hold the phone near a window.` : `Accurate to about ${n0(acc)} m.`}</p>`;
+  ${lined.map(([k, x]) => `<p class="lede">${seenText(x, k)}</p>`).join('')}<p>${near.a && !S.phase?.startsWith('taxi') ? `Nearest airport: ${esc(near.a.city)} (${near.a.iata}), ${dist(near.km)} away${hdg !== null ? `, to the ${sideOf(hdg, bearing(at, near.a.pos)).replace('ahead', 'front').replace('behind', 'rear')}` : ''}. ` : ''}${S.phase === 'taxi-in' ? '' : `${dist(distance(at, a.pos))} to ${a.iata}. `}${s.alt > 0 ? `Sun ${Math.round(s.alt)}° above the horizon.` : 'The sun is down.'}</p><p class="soft small">${old ? `These figures are from ${zulu(t)}.` : `Accurate to about ${n0(acc)} m.`}</p>`;
 }
 function gpsHTML(f) {
-  const n = trail(f).length, wipe = n > 1 ? '<button class="link" data-act="wipe">Clear the trail</button>' : '', on = S.watch !== null;
+  const n = trail(f).length, log = logHTML(f), wipe = n > 1 ? '<button class="link" data-act="wipe">Clear the trail</button>' : '', on = S.watch !== null;
   if (on && S.rec !== f.id) { const o = S.list.find(x => x.id === S.rec); return `<p class="soft">GPS is on for ${esc(o?.number ?? 'another flight')}.</p><button class="link" data-act="gps">Stop GPS</button>`; }
-  if (!on) return `<div class="row" style="margin-top:14px"><button class="btn" data-act="gps">Start GPS</button>${wipe}</div><p class="soft small">GPS works in airplane mode. Hold the phone near a window. Your position and trail stay on this phone.</p>`;
-  if (S.gps?.err) return `<p class="err">${esc(S.gps.err)}</p><button class="btn" data-act="gps">Close</button>`;
-  return `${S.gps?.p ? '' : '<p class="hand">Looking for satellites. This can take a few minutes in flight.</p>'}<label class="check"><input type="checkbox" data-act="awake" ${S.set.awake ? 'checked' : ''}><span>Keep the screen on for an unbroken trail</span></label><p class="soft small">The trail only grows while JetLoc is open on the screen. Locking the phone or changing app leaves a gap. A charger helps on a long flight.</p><div class="row"><button class="link" data-act="gps">Stop GPS</button>${wipe}</div>`;
+  if (!on) return `<div class="row" style="margin-top:14px"><button class="btn" data-act="gps">Start GPS</button>${wipe}</div><p class="soft small">GPS works in airplane mode. Hold the phone near a window. Your position and trail stay on this phone.</p>${log}`;
+  return `<div id="look">${lookHTML()}</div><label class="check"><input type="checkbox" data-act="awake" ${S.set.awake ? 'checked' : ''}><span>Keep the screen on for an unbroken trail</span></label><p class="soft small">The trail only grows while JetLoc is open on the screen. Locking the phone or changing app leaves a gap. A charger helps on a long flight.</p><div class="row"><button class="btn" data-act="gps">Stop GPS</button>${wipe}</div>${log}`;
 }
 /** Refreshes the figures, and the controls only when they have changed. */
-function showNow(controls = false) { const f = cur(); if (!f) return; if ($('#now')) $('#now').innerHTML = nowHTML(f); if (controls && $('#gps')) $('#gps').innerHTML = gpsHTML(f); }
+function showNow(controls = false) { const f = cur(); if (!f) return; if ($('#now')) $('#now').innerHTML = nowHTML(f); if (controls && $('#gps')) { const open = $('#gpslog')?.open; $('#gps').innerHTML = gpsHTML(f); if (open && $('#gpslog')) $('#gpslog').open = true; } }
 function caption(f) {
   const el = $('#caption'), v = shown(f), fr = S.frames.map; if (!el) return; const [d, a] = ends(f), taxi = v.startsWith('taxi'), x = v === 'taxi-out' || v === 'climb' ? d : a, live = fixFor(f);
   const rwy = !taxi && v !== 'cruise' && (seenRunway(f, x === d ? 'dep' : 'arr') ? 'runway your GPS points to' : ground(f, x === d ? 'dep' : 'arr').likely && 'likely runway');
@@ -427,7 +462,8 @@ function recording(f, p) {
 function onFix(raw) {
   const f = S.list.find(x => x.id === S.rec); if (!f || S.watch === null) return; const p = reading(raw, S.gps?.p); if (!p) return;
   // A coarse guess from the network must not push out a good satellite fix.
-  if (S.gps?.p && p[6] > 500 && S.gps.p[6] < 200 && p[0] - S.gps.p[0] < 5 * MIN) return; if (!S.sieve(p)) return;
+  if (S.gps?.p && p[6] > 500 && S.gps.p[6] < 200 && p[0] - S.gps.p[0] < 5 * MIN) return note('coarse', { acc: p[6] }); if (!S.sieve(p)) return note('jump');
+  S.look.err = null; S.look.blocked = false; note('fix', { acc: p[6] });
   const first = !S.gps?.p, [d, a] = ends(f), t = openTrack(f.id), was = S.phase, runs = () => ['dep', 'arr'].map(k => seenRunway(f, k)).map(s => s ? s.stage + s.ids : '').join('|'), ran = S.ran ?? ''; S.gps = { p };
   // Two fixes in a row have to agree before the map changes.
   const ph = phaseOf(p, d, a, was); if (ph === was || first || ph === S.next) S.phase = ph; S.next = ph;
@@ -435,7 +471,7 @@ function onFix(raw) {
   if (S.phase !== was) { if (S.phase === 'approach' || S.phase === 'taxi-in') S.end = 'arr'; if (S.view === S.phase) S.view = null; for (const x of [d, a]) if (!S.maps.has(x.icao)) airportMap(x.icao).catch(() => {}); }
   const now = runs(), told = now !== ran; S.ran = now;
   if (told) for (const k of ['dep', 'arr']) { const s = seenRunway(f, k); if (s?.stage === 'used' && s.ids.length === 1 && !f.used?.[k]) { f.used = { ...f.used, [k]: s.ids[0] }; if (f.taxi?.[k]?.runway) f.taxi = { ...f.taxi, [k]: { ...f.taxi[k], runway: null } }; save(f); if (Date.now() - s.t < MIN) toast(k === 'dep' ? `Taking off on runway ${s.ids[0]}.` : `Down on runway ${s.ids[0]}.`); } }
-  if (cur() !== f || document.visibilityState !== 'visible') return;
+  if (cur() !== f || document.visibilityState !== 'visible') return; pulse();
   if (S.tab === 'airport') { const fr = S.frames.field, off = fr && onField(f, fr.ap) && outside(fr, p); if (S.phase !== was || told || off && !fr.wide) { render(true); if (off && S.frames.field) S.frames.field.wide = true; } else drawLive('field'); showNow(first); }
   if (S.tab === 'route') {
     const fr = S.frames.map, auto_ = shown(f) === S.phase, km = fr?.ap ? distance([p[1], p[2]], fr.ap.pos) : 0, zoom = fr?.reach && fr.close !== km < (fr.close ? 17 : 14), off = fr && auto_ && outside(fr, p) && Date.now() - fr.t > 20000;
@@ -443,22 +479,27 @@ function onFix(raw) {
   }
 }
 const outside = ({ X, W: w, H: h }, p) => { const [x, y] = X([p[1], p[2]]); return x < 10 || y < 10 || x > w - 10 || y > h - 10; };
+/** A failure is only news. The phone keeps trying, and so does JetLoc, unless location is blocked. */
 function onGPSError(e) {
-  if (e.code !== 1 && (e.code === 3 || S.gps?.p)) return; if (e.code === 1 && S.watch !== null) navigator.geolocation.clearWatch(S.watch);
-  S.gps = { err: e.code === 1 ? 'Location is blocked for JetLoc. Allow it in your phone’s settings and try again.' : 'No position yet. Try closer to the window.' }; if (S.rec === S.id) showNow(true);
+  if (S.watch === null) return; const d = String(e.message ?? '').slice(0, 120) || null;
+  if (e.code === 1) { navigator.geolocation.clearWatch(S.watch); S.look.blocked = true; note('blocked', { d }); }
+  else { S.look.err = { code: e.code, t: Date.now() }; note(e.code === 3 ? 'timeout' : 'error', { d: e.code === 3 ? null : d }); }
+  pulse();
 }
 /** Starts listening, or starts again: an iPhone can go quiet after the app has been in the background. */
-function listen() { if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.watch = navigator.geolocation.watchPosition(onFix, onGPSError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 120000 }); }
-function startGPS(id = S.id) {
-  if (!navigator.geolocation) return toast('This browser has no GPS access.'); S.rec = id; S.gps = S.phase = S.next = S.near = null; S.ran = undefined; S.view = null; S.sieve = sieve(); openTrack(id); listen(); keepAwake(); kv.set('gps', { id, t: Date.now() }).catch(() => {});
+function listen(back = false) { if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.look = { since: Date.now(), back, err: null, blocked: false }; S.watch = navigator.geolocation.watchPosition(onFix, onGPSError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 120000 }); }
+function startGPS(id = S.id, again = false) {
+  if (!navigator.geolocation) return toast('This browser has no GPS access.'); S.rec = id; S.gps = S.phase = S.next = S.near = null; S.ran = undefined; S.view = null; S.sieve = sieve(); openTrack(id); note(again ? 'resume' : 'start'); listen(again);
+  navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (S.rec === id) note('allowed', { d: { granted: 'allowed', denied: 'blocked', prompt: 'the phone will ask' }[p.state] ?? p.state }); }).catch(() => {});
+  keepAwake(); kv.set('gps', { id, t: Date.now() }).catch(() => {});
   showNow(true); if (S.tab === 'route') $('#legs').innerHTML = legsHTML(cur());
 }
 function stopGPS() {
-  navigator.geolocation.clearWatch(S.watch); saveTrack(true); S.watch = S.gps = S.phase = S.rec = null; keepAwake(); kv.del('gps').catch(() => {});
+  navigator.geolocation.clearWatch(S.watch); note('stop'); saveTrack(true); S.watch = S.gps = S.look = S.phase = S.rec = null; keepAwake(); kv.del('gps').catch(() => {});
   if (S.tab === 'route' || S.tab === 'airport') render(true);
 }
 /** Carries on after the phone has closed the app in mid-flight. */
-async function resumeGPS() { const g = await kv.get('gps').catch(() => null), f = g && S.list.find(x => x.id === g.id), now = Date.now(); if (!f || S.watch !== null) return; if (now > F.depTime(f) - 3 * HOUR && now < F.arrTime(f) + 2 * HOUR && now - g.t < 24 * HOUR) startGPS(f.id); else kv.del('gps').catch(() => {}); }
+async function resumeGPS() { const g = await kv.get('gps').catch(() => null), f = g && S.list.find(x => x.id === g.id), now = Date.now(); if (!f || S.watch !== null) return; if (now > F.depTime(f) - 3 * HOUR && now < F.arrTime(f) + 2 * HOUR && now - g.t < 24 * HOUR) startGPS(f.id, true); else kv.del('gps').catch(() => {}); }
 let lock = null;
 async function keepAwake() {
   if (S.watch === null || !S.set.awake) { lock?.release().catch(() => {}); lock = null; return; } if (lock && !lock.released || document.visibilityState !== 'visible') return;
@@ -540,7 +581,7 @@ function viewLog() {
   ${up.length ? `${rule('l1')}<h2>Ahead</h2>${up.map(row).join('')}` : ''}${past.length ? `${rule('l2')}<h2>Flown</h2>${past.map(row).join('')}` : ''}
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
   ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div>
-  <h3>Backup</h3><p class="soft">Flights are stored only on this phone. A backup holds your flights but not your GPS trails.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
+  <h3>Backup</h3><p class="soft">Flights are stored only on this phone. A backup holds your flights but not your GPS trails or logs.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
   ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines, cities and sights: Natural Earth.</p>`;
 }
 const dayYear = (t, tz) => F.dayOf(t, tz).slice(0, 4);
@@ -564,7 +605,7 @@ function paint() {
   if (f && S.tab === 'route') { openTrack(f.id); drawMap(f).catch(e => console.error(e)); loadSights(); }
   if (f && S.tab === 'airport') { openTrack(f.id); if (S.maps.get(ends(f)[S.end === 'dep' ? 0 : 1].icao)) drawField(f); else needMap(f); }
 }
-function tick() { const f = cur(); head(); if (!f) return; const c = $('#count'); if (c) { c.textContent = countdown(f, Date.now()); const h = $('#hero'), [d, a] = ends(f); h.innerHTML = heroSVG(f, h.getBoundingClientRect().width, d, a); } showNow(); saveTrack(); if (S.tab === 'route' && S.frames.map?.view === 'cruise' && Date.now() - S.frames.map.t > 10 * MIN) drawMap(f).catch(e => console.error(e)); if ($('#window') && F.progress(f, Date.now()).phase === 'airborne') $('#window').innerHTML = windowHTML(f); }
+function tick() { const f = cur(); head(); if (!f) return; const c = $('#count'); if (c) { c.textContent = countdown(f, Date.now()); const h = $('#hero'), [d, a] = ends(f); h.innerHTML = heroSVG(f, h.getBoundingClientRect().width, d, a); } showNow(); saveTrack(); saveLog(); if (S.tab === 'route' && S.frames.map?.view === 'cruise' && Date.now() - S.frames.map.t > 10 * MIN) drawMap(f).catch(e => console.error(e)); if ($('#window') && F.progress(f, Date.now()).phase === 'airborne') $('#window').innerHTML = windowHTML(f); }
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
 function theme() { const n = S.set.theme === 'night' || S.set.theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches; document.documentElement.dataset.theme = n ? 'night' : 'day'; $('meta[name=theme-color]').content = n ? '#171d38' : '#efe7d5'; }
 
@@ -627,11 +668,12 @@ const ACT = {
   gloss: (_, b) => { const r = b.closest('.raw'), on = b.getAttribute('aria-pressed') === 'true'; $$('button', r).forEach(x => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', String(!on)); $(`#${r.id}-g`).textContent = on ? 'Tap any group to see what it means.' : b.dataset.t; },
   remove: () => { const f = cur(); sheet.innerHTML = `<h2>Remove ${esc(f.number)}?</h2><p>This deletes its saved weather, notices and your note from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallyremove">Remove flight</button><button class="link" data-act="close">Keep it</button></div>`; show(); },
   side: async v => { const f = cur(); f.side = v; f.sideFor = readSeat(f.seat)?.seat ?? null; seated(f); await save(f); },
-  reallyremove: async () => { const id = S.id; if (S.rec === id) stopGPS(); S.tracks.delete(id); await DB.del(id); kv.del(`track:${id}`).catch(() => {}); S.list = S.list.filter(f => f.id !== id); S.id = pick(); S.tab = S.list.length ? 'log' : 'flight'; sheet.close(); render(); },
+  reallyremove: async () => { const id = S.id; if (S.rec === id) stopGPS(); S.tracks.delete(id); await DB.del(id); S.logs.delete(id); for (const k of ['track', 'gpslog']) kv.del(`${k}:${id}`).catch(() => {}); S.list = S.list.filter(f => f.id !== id); S.id = pick(); S.tab = S.list.length ? 'log' : 'flight'; sheet.close(); render(); },
   paste: async () => { const f = cur(), t = $('#paste').value, n = parseNotams(t); if (!t.trim()) return toast('Paste some NOTAM text first.'); if (!n.length) return toast('No NOTAMs recognised. Include the number and the A) to E) lines, or the US “!JFK 12/345” style.'); const added = mergeNotams(f, n); await save(f); $('#paste').value = ''; render(true); toast(`${n.length} read, ${Math.max(0, added)} new.`); },
   clearnotams: async () => { const f = cur(); f.notams = []; await save(f); render(true); toast('Notices cleared.'); }, showall: (_, b) => { S.showAll = b.checked; render(true); },
   gps: () => S.watch === null ? startGPS() : stopGPS(), view: v => { S.view = v && !(v === S.phase && fixFor(cur())) ? v : null; $('#legs').innerHTML = legsHTML(cur()); drawMap(cur()).catch(e => console.error(e)); }, awake: (_, b) => { S.set.awake = b.checked; kv.set('settings', S.set); keepAwake(); },
   wipe: () => { sheet.innerHTML = '<h2>Clear this trail?</h2><p>This deletes the saved GPS trail of this flight from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallywipe">Clear the trail</button><button class="link" data-act="close">Keep it</button></div>'; show(); },
+  copylog: async () => { const f = cur(), text = [`JetLoc GPS log, ${f.number}, ${f.date}`, navigator.userAgent, matchMedia('(display-mode: standalone)').matches ? 'Opened from the home screen' : 'Opened in the browser', '', ...logLines(openLog(f.id).list).map(l => l.join('  '))].join('\n'); try { await navigator.clipboard.writeText(text); toast('GPS log copied.'); } catch { toast('This phone would not copy it. A screenshot works too.'); } },
   reallywipe: async () => { const f = cur(); S.tracks.set(f.id, { pts: [], loaded: true, saved: 0, v: 0 }); await kv.del(`track:${f.id}`).catch(() => {}); sheet.close(); render(true); toast('Trail cleared.'); },
   export: () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'jetloc', version: 1, flights: S.list }, (k, v) => v === Infinity ? 'Infinity' : v)], { type: 'application/json' })), a = document.createElement('a'); a.href = u; a.download = `jetloc-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }, import: () => $('#file').click(),
   update: () => { S.reload = true; S.waiting?.postMessage('update'); },
@@ -644,11 +686,11 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'find') find(e.target); if (e.target.id === 'hand') fromHand(e.target); if (e.target.id === 'flighty') fromFlighty(e.target); if (e.target.id === 'unlock') unlock(e.target); });
 document.addEventListener('change', e => { const t = e.target; if (t.dataset.set) { S.set[t.dataset.set] = t.value; kv.set('settings', S.set); theme(); render(true); } else if (t.id === 'seat') { const f = cur(), s = readSeat(t.value); if (s) t.value = f.seat = s.seat; seated(f); save(f); } else if (t.id === 'file' && t.files[0]) restore(t.files[0]); });
 let mt; document.addEventListener('input', e => { if (/^(memo|seat)$/.test(e.target.id)) { const f = cur(); f[e.target.id] = e.target.value; clearTimeout(mt); mt = setTimeout(() => save(f), 400); } });
-addEventListener('online', () => { head(); auto(); }); addEventListener('offline', head); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.watch !== null) { listen(); keepAwake(); } tick(); auto(); } else { const f = cur(); if (f) save(f); saveTrack(true); } });
+addEventListener('online', () => { head(); auto(); }); addEventListener('offline', head); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.watch !== null) { note('show'); listen(true); pulse(); keepAwake(); } tick(); auto(); } else { const f = cur(); if (f) save(f); note('hide'); saveTrack(true); } });
 let rw = innerWidth, rt; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; clearTimeout(rt); rt = setTimeout(paint, 150); }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { theme(); render(true); });
 
 (async () => {
-  try { [S.table, S.list, S.set] = await Promise.all([F.loadAirports(), DB.all(), kv.get('settings').then(s => ({ ...S.set, ...s, pass: undefined }))]); const last = await kv.get('last'); S.id = S.list.some(f => f.id === last && F.arrTime(f) > Date.now()) ? last : pick(); theme(); render(); auto(); resumeGPS(); setInterval(tick, 20000); setInterval(auto, 60000); }
+  try { [S.table, S.list, S.set] = await Promise.all([F.loadAirports(), DB.all(), kv.get('settings').then(s => ({ ...S.set, ...s, pass: undefined }))]); const last = await kv.get('last'); S.id = S.list.some(f => f.id === last && F.arrTime(f) > Date.now()) ? last : pick(); theme(); render(); auto(); resumeGPS(); setInterval(pulse, 1000); setInterval(tick, 20000); setInterval(auto, 60000); }
   catch (e) { console.error(e); $('#view').innerHTML = '<p class="loading">JetLoc could not open its storage. Private browsing can cause this. Try a normal window.</p>'; }
   if ('serviceWorker' in navigator) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && S.reload) location.reload(); });
     const r = await navigator.serviceWorker.register('/sw.js').catch(() => null); const ready = w => { S.waiting = w; const t = $('#toast'); t.innerHTML = 'A new version is ready. <button data-act="update" style="text-decoration:underline;padding:8px">Reload</button>'; t.style.pointerEvents = 'auto'; t.classList.add('on'); };

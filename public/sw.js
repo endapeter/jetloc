@@ -1,5 +1,5 @@
 // The two lines below are written by scripts/stamp-sw.mjs. Run "npm run build" after any change.
-const VERSION = '88789ba228';
+const VERSION = '1babed3381';
 const FILES = ["/data/LICENSE-maps.txt","/data/airports.json","/data/land.json","/data/layouts.json","/data/sights.json","/fonts/LICENSES.txt","/fonts/alegreya-latin-wght-normal.woff2","/fonts/courier-prime-latin-400-normal.woff2","/fonts/courier-prime-latin-700-normal.woff2","/fonts/im-fell-english-latin-400-italic.woff2","/fonts/im-fell-english-latin-400-normal.woff2","/fonts/kalam-latin-300-normal.woff2","/fonts/kalam-latin-400-normal.woff2","/icons/apple-touch-icon.png","/icons/box-night.svg","/icons/box.svg","/icons/icon-192.png","/icons/icon-512.png","/icons/icon.svg","/icons/maskable-512.png","/","/js/app.js","/js/flight.js","/js/flighty.js","/js/geo.js","/js/notam.js","/js/sketch.js","/js/store.js","/js/taxi.js","/js/track.js","/js/window.js","/js/wx.js","/manifest.webmanifest","/style.css"];
 const SHELL = `jetloc-${VERSION}`, PHOTOS = 'jetloc-photos';
 
