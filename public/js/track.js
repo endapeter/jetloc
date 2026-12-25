@@ -103,3 +103,28 @@ export function runwayUsed(map, ap, points, kind) {
   };
   return best('used', 2) ?? (kind === 'dep' ? best('lined', 1) : best('approach', 3));
 }
+
+/* ---------- the GPS log ---------- */
+const LOG_MAX = 400;
+/**
+ * Adds one event to the GPS log. An entry is { k: kind, t: first time, to: last time, n: how many } with d for a detail and best and worst for accuracy in metres.
+ * Repeats are folded together, so that hours of the same answer stay one line. Fixes that stop for over a minute start a new line, which shows the gap.
+ * The log never holds a position.
+ */
+export function jot(log, k, t, { d = null, acc = null } = {}) {
+  const rapid = /^(fix|coarse|jump|error|timeout)$/, wait = k === 'fix' ? MIN : 10 * MIN; let same = null;
+  if (rapid.test(k)) for (let i = log.length - 1; i >= Math.max(0, log.length - 4) && rapid.test(log[i].k); i--) if (log[i].k === k && (log[i].d ?? null) === d && t - log[i].to < wait) { same = log[i]; break; }
+  if (same) { same.to = Math.max(same.to, t); same.n++; if (acc !== null) { same.best = Math.min(same.best, acc); same.worst = Math.max(same.worst, acc); } }
+  else log.push({ k, t, to: t, n: 1, ...(d === null ? {} : { d }), ...(acc === null ? {} : { best: acc, worst: acc }) });
+  if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+  return log;
+}
+const SAYS = {
+  start: () => 'GPS started', stop: () => 'GPS stopped', resume: () => 'JetLoc was reopened and started GPS again', hide: () => 'JetLoc left the screen, so the phone may pause GPS', show: () => 'JetLoc came back and started a new search',
+  allowed: e => `Location permission: ${e.d}`, fix: e => `Position found${e.n > 1 ? `, ${e.n} readings` : ''}, accurate to ${e.best === e.worst ? '' : `${e.best} to `}${e.worst} m`,
+  coarse: e => `Rough position ignored${e.n > 1 ? `, ${e.n} times` : ''}, accurate only to ${e.worst} m`, jump: e => `Sudden jump ignored${e.n > 1 ? `, ${e.n} times` : ''}`,
+  error: e => `Phone could not get a position${e.n > 1 ? `, ${e.n} times` : ''}${e.d ? `: ${e.d}` : ''}`, timeout: e => `No answer from the phone for 2 minutes${e.n > 1 ? `, ${e.n} times` : ''}`, blocked: e => `Location is blocked${e.d ? `: ${e.d}` : ''}`,
+};
+/** The log as lines of [time, words]. */
+export const logLines = log => { const z = t => new Date(t).toISOString(), at = (t, s) => z(t).slice(11, s ? 19 : 16);
+  return log.map((e, i) => [`${i && z(e.t).slice(0, 10) === z(log[i - 1].t).slice(0, 10) ? '' : `${z(e.t).slice(0, 10)} `}${at(e.t, true)}${e.to - e.t >= 1000 ? `–${at(e.to, true)}` : ''}Z`, SAYS[e.k]?.(e) ?? e.k]); };
