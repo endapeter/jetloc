@@ -121,7 +121,7 @@ export function noticesFor(f, ap, kind) {
 const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} or ${a.at(-1)}`;
 /** The margin notes: what a well-informed friend would tell you, most urgent first. level 2 = watch out, 1 = worth knowing, 0 = nice. */
 export function marginNotes(f, dep, arr, now, fmt) {
-  const N = [], add = (level, text, tab) => N.push({ level, text, tab }), pr = progress(f, now), dt = depTime(f), at = arrTime(f);
+  const N = [], add = (level, text, tab, end) => N.push({ level, text, tab, end }), pr = progress(f, now), dt = depTime(f), at = arrTime(f);
   if (f.status === 'Canceled') add(2, 'This flight is listed as cancelled. Check with the airline.');
   if (f.status === 'Diverted') add(2, 'This flight is listed as diverted.');
   const late = f.dep.revised && f.dep.sched ? Math.round((f.dep.revised - f.dep.sched) / M) : 0; if (late >= 10) add(late >= 45 ? 2 : 1, `Running ${fmt.dur(late * M)} late out of ${dep.iata}.`);
@@ -130,14 +130,14 @@ export function marginNotes(f, dep, arr, now, fmt) {
     const c = conditionsAt(f, ap.icao, t), when = kind === 'dep' ? 'for departure' : 'when you arrive';
     if (c) {
       const wx = [...new Set([...(c.base.wx ?? []), ...c.temporary.flatMap(x => x.s.wx ?? [])].filter(w => w.severe && !w.vicinity).map(w => w.text.toLowerCase()))];
-      if (wx.length) add(2, `${ap.city} may have ${list(wx.slice(0, 2))} ${when}.`, 'weather');
-      else if (RANK[c.worst] >= 2) add(1, `Low cloud or poor visibility is possible at ${ap.city} ${when}. ${c.worst === c.cat ? 'Expect instrument approaches and wider spacing between aircraft.' : 'It should come and go.'}`, 'weather');
-      const g = Math.max(c.base.wind?.gust ?? 0, ...c.temporary.map(x => x.s.wind?.gust ?? 0)); if (g >= 30) add(1, `Gusts to ${g} kt at ${ap.city} ${when}. A lively ${kind === 'dep' ? 'climb' : 'approach'}.`, 'weather');
-      if (kind === 'dep' && c.base.temp != null && c.base.temp <= 3 && ((c.base.wx ?? []).some(w => w.wet) || c.base.dew != null && c.base.temp - c.base.dew <= 2)) add(1, `Cold and damp at ${ap.city}: de-icing before departure is quite possible.`, 'weather');
+      if (wx.length) add(2, `${ap.city} may have ${list(wx.slice(0, 2))} ${when}.`, 'weather', kind);
+      else if (RANK[c.worst] >= 2) add(1, `Low cloud or poor visibility is possible at ${ap.city} ${when}. ${c.worst === c.cat ? 'Expect instrument approaches and wider spacing between aircraft.' : 'It should come and go.'}`, 'weather', kind);
+      const g = Math.max(c.base.wind?.gust ?? 0, ...c.temporary.map(x => x.s.wind?.gust ?? 0)); if (g >= 30) add(1, `Gusts to ${g} kt at ${ap.city} ${when}. A lively ${kind === 'dep' ? 'climb' : 'approach'}.`, 'weather', kind);
+      if (kind === 'dep' && c.base.temp != null && c.base.temp <= 3 && ((c.base.wx ?? []).some(w => w.wet) || c.base.dew != null && c.base.temp - c.base.dew <= 2)) add(1, `Cold and damp at ${ap.city}: de-icing before departure is quite possible.`, 'weather', kind);
     }
-    const r = likelyRunways(f, ap, t, kind); if (r && !fmt.seen?.[kind]) add(0, `${kind === 'dep' ? 'Takeoff' : 'Landing'} is likely on ${list(r.ids.slice(0, 3))} at ${ap.iata}, going by ${r.why === 'atis' ? 'the current ATIS' : r.why === 'faa' ? 'the FAA’s current configuration' : `the wind${r.cross >= 12 ? `, with a ${r.cross} kt crosswind` : ''}`}.`, 'airport');
-    const ns = noticesFor(f, ap, kind).filter(n => n.active && n.sev >= 3)[0]; if (ns) add(ns.hits ? 2 : 1, `${ap.iata}: ${ns.title}${ns.sched ? ` (${ns.sched} UTC)` : ''}.${ns.hits ? ' That is one of your likely runways.' : ''}`, 'notices');
-    const nas = f.airport?.nas?.[ap.iata]; if (nas && now - f.airport.fetched < 3 * H) { if (nas.groundStop) add(2, `The FAA has a ground stop at ${ap.iata}.`); else if (nas.groundDelay) add(2, `The FAA has a ground delay programme at ${ap.iata}.`); else if (nas[kind === 'dep' ? 'departureDelay' : 'arrivalDelay']) add(1, `The FAA reports ${kind === 'dep' ? 'departure' : 'arrival'} delays at ${ap.iata}.`); }
+    const r = likelyRunways(f, ap, t, kind); if (r && !fmt.seen?.[kind]) add(0, `${kind === 'dep' ? 'Takeoff' : 'Landing'} is likely on ${list(r.ids.slice(0, 3))} at ${ap.iata}, going by ${r.why === 'atis' ? 'the current ATIS' : r.why === 'faa' ? 'the FAA’s current configuration' : `the wind${r.cross >= 12 ? `, with a ${r.cross} kt crosswind` : ''}`}.`, 'airport', kind);
+    const ns = noticesFor(f, ap, kind).filter(n => n.active && n.sev >= 3)[0]; if (ns) add(ns.hits ? 2 : 1, `${ap.iata}: ${ns.title}${ns.sched ? ` (${ns.sched} UTC)` : ''}.${ns.hits ? ' That is one of your likely runways.' : ''}`, 'notices', kind);
+    const nas = f.airport?.nas?.[ap.iata]; if (nas && now - f.airport.fetched < 3 * H) { if (nas.groundStop) add(2, `The FAA has a ground stop at ${ap.iata}.`, null, kind); else if (nas.groundDelay) add(2, `The FAA has a ground delay programme at ${ap.iata}.`, null, kind); else if (nas[kind === 'dep' ? 'departureDelay' : 'arrivalDelay']) add(1, `The FAA reports ${kind === 'dep' ? 'departure' : 'arrival'} delays at ${ap.iata}.`, null, kind); }
   }
   if (pr.phase !== 'done') {
     const s = sigmetsOn(f, dep, arr).find(x => x.inTime); if (s) add(1, `Your route crosses an active warning for ${hazard(s)}. Crews usually steer around it.`, 'route');
