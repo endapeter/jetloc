@@ -26,6 +26,8 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/flight.js`, `geo.js`: flight logic (runways, winds, sun, landmarks, margin notes). No DOM, so it can be tested in Node.
 - `public/js/taxi.js`: reads an airport map, finds the gate and works out the likely taxi route. No DOM or network.
 - `public/js/window.js`: what a seat can see: reads the seat, works out its side, the sun on each side and the sights that pass. No DOM or network. Its data, `public/data/sights.json`, is saved for offline by the service worker.
+- `public/js/connect.js`: finds connections among the saved flights, lists the steps between two gates (borders, bags, security, walk) and works out the time to spare. No DOM or network. Links are never stored; `links()` in `app.js` works them out afresh. Only what the user says about one is kept, on the onward flight under `conn[<first flight's id>]`: `off`, `on`, `bags` and `done`.
+- The bottom menu has Flight, Connection (only when the flight has one), Airport, Route and Logbook. Map, Weather and Notices are three pages (`S.tab` is `airport`, `weather` or `notices`) under Airport.
 - `public/js/track.js`: the GPS trail: which fixes to keep, the phase of flight they show, and the runway really used, judged from position, heading and speed. No DOM or network. `app.js` keeps each trail in IndexedDB under `track:<flight id>`, apart from the flight and its backup. It also keeps the GPS log (`gpslog:<flight id>`): what the phone answered and when, never a position. A GPS error is not the end of a search: the phone keeps trying, so the page must say so.
 - The maps are drawn once per view and stay still. `drawLive()` moves the dot and the trail on a second SVG over them. The Route map shows the airport, the area around it or the whole route by phase; `shown()` picks the view.
 - `public/data/layouts/`: one map per airport, built by `scripts/build-layouts.mjs` from Overture Maps and listed in `layouts.json`. Left out of the service worker's file list; `airportMap()` in `app.js` fetches the two a flight needs and keeps them in IndexedDB.
@@ -41,7 +43,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - Escape all upstream and user text with `esc()` before putting it in HTML.
 - Times are stored as UTC milliseconds. Convert with `zoned()` and the airport's `tz`; never use the device time zone for flight times.
 - A new outside host in the browser needs adding to the CSP in `public/_headers`. Prefer a proxy in `functions/api/`.
-- Do not invent data. Label estimates (likely runway, taxi route, window sights, ride hint) as estimates, and say when a source is missing or old.
+- Do not invent data. Label estimates (likely runway, taxi route, window sights, ride hint, connection times) as estimates, and say when a source is missing or old.
 - GPS position and trails stay on the device.
 
 ## Design
@@ -67,6 +69,9 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - Taxi routes are the shortest sensible way over mapped taxiways. They know nothing of an airport's one-way or standard routes, and have not been compared with real taxi tracks. Stands and holding points are not in the data, and some terminals are missing, such as Heathrow's main Terminal 5 building.
 - Window sights follow the shortest path, not the filed route, and assume a plain 200 km climb and descent. The times and the side of close sights have not been compared with a real flight.
 - A seat letter from D to G is only placed when the aircraft type is known. Flighty messages do not give the type, so the app then asks for the side.
+- A connection is two flights through the same airport, or airports within 100 km, with at most 24 h between them. A return to where the user started after more than 5 h counts as a visit. The user can overrule both. A delayed first flight keeps its link even when it lands after the next one leaves.
+- The minutes for each connection step, and the boarding and gate closing times, are JetLoc's own allowances and have not been compared with a real connection. Border, bag and security rules in `connect.js` are general ones, checked in December 2026; Cyprus was then still waiting to join Schengen. The app does not know the user's passport or booking.
+- The walk between gates is a straight line plus a third, plus ten minutes when a mapped taxiway lies between.
 - AeroDataBox is tested only against mocked responses.
 - `functions/api/notams.js` is untested and stays off until FAA credentials exist. Its endpoint may be out of date.
 - adsb.lol rate-limits Cloudflare (429) and adsb.fi refuses it (403), so live aircraft positions mostly fail in production without `FLYITALYADSB_KEY`. FlyItalyADSB (free plan) was checked with a real key from Cloudflare on 22 Dec 2026. It answers a single lookup with a bare aircraft, 404 "not found" when the aircraft is not in the air, and an occasional 503.
