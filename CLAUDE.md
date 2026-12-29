@@ -34,6 +34,7 @@ Pushing to `main` deploys to production through Cloudflare Pages in about a minu
 - `public/js/sketch.js`: seeded ink and watercolour. `app.js`: all pages and interaction. `store.js`: IndexedDB.
 - `functions/_middleware.js`, `_access.js`: the access lock. It runs before every file and API route. Codes come from `ACCESS_CODES` and are swapped for a signed cookie; with no codes, a deployed site is closed and localhost is open.
 - `functions/api/`: Cloudflare Pages Functions that proxy upstream sources, hide keys and cache. Shared helpers are in `functions/_lib.js`.
+- `public/sw.js` checks each script and style against a hash before it installs, because a phone that updates during a deploy can be sent the last release. On 29 Dec 2026 that most likely left the app stuck at "Opening the sketchbook": a missing file was answered with the home page and saved as a script. `public/404.html` stops such answers, and `public/js/boot.js` says so when the app cannot start.
 - Flights and everything fetched for them live only in IndexedDB on the device. `/api/` answers are deliberately not cached by the service worker.
 
 ## Rules
