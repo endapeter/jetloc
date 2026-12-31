@@ -5,6 +5,12 @@
 @font-face{font-family:Tele;font-weight:400;src:url(/fonts/courier-prime-latin-400-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Tele;font-weight:700;src:url(/fonts/courier-prime-latin-700-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Text;font-weight:400 900;src:url(/fonts/alegreya-latin-wght-normal.woff2) format("woff2");font-display:swap}
+/* Chinese characters, for every family. Fetched only when a page has some. Naming the italic and the heavier weights stops the browser from slanting or thickening them. */
+@font-face{font-family:Fell;src:url(/fonts/lxgw-wenkai-subset.woff2) format("woff2");font-display:swap;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}
+@font-face{font-family:Fell;font-style:italic;src:url(/fonts/lxgw-wenkai-subset.woff2) format("woff2");font-display:swap;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}
+@font-face{font-family:Hand;font-weight:300 400;src:url(/fonts/lxgw-wenkai-subset.woff2) format("woff2");font-display:swap;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}
+@font-face{font-family:Tele;font-weight:400 700;src:url(/fonts/lxgw-wenkai-subset.woff2) format("woff2");font-display:swap;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}
+@font-face{font-family:Text;font-weight:400 900;src:url(/fonts/lxgw-wenkai-subset.woff2) format("woff2");font-display:swap;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}
 :root{--paper:#efe7d5;--leaf:#f7f1e3;--ink:#1d2742;--soft:#525a70;--rule:#1d274240;--red:#a93626;--blue:#23648c;--green:#336a4e;--violet:#7a3a75;--ochre:#c08a2c;--land:#c9b98a;--box:url(/icons/box.svg);color-scheme:light}
 :root[data-theme=night]{--paper:#171d38;--leaf:#1f2748;--ink:#ece4cf;--soft:#b0b3c6;--rule:#ece4cf3d;--red:#f0907c;--blue:#8cc3e2;--green:#93c9a8;--violet:#d7a0d2;--ochre:#e0b25c;--land:#4a5380;--box:url(/icons/box-night.svg);color-scheme:dark}
 *{box-sizing:border-box}

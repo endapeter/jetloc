@@ -1,6 +1,7 @@
 // Reads the text that Flighty makes when a flight is shared. Runs on the device and needs no network.
 import { zoned, dayOf, findAirport } from './flight.js';
 import { distance } from './geo.js';
+import { tr } from './i18n.js';
 
 const H = 36e5, M = 6e4, MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 // Flighty writes the airline's name, so common names are turned into codes. An unknown name is kept as written.
@@ -37,16 +38,16 @@ function place(lines, word) {
 
 function readOne(lines, table) {
   const [, who, num, when] = lines[0].match(HEAD), label = `${who} ${num}`, bad = m => { throw new Error(`${label}: ${m}`); };
-  const date = dateOf(when); if (!date) bad(`JetLoc could not read the date “${when}”.`);
+  const date = dateOf(when); if (!date) bad(tr`JetLoc could not read the date “${when}”.`);
   const legs = lines.slice(1).map(legOf).filter(Boolean), from = legs.find(l => l.arrow === '↗') ?? legs[0], to = legs.find(l => l.arrow === '↘') ?? legs[1];
-  if (!from || !to || from === to) bad('the departure and arrival lines are missing. Copy the whole message from Flighty.');
-  const d = findAirport(table, from.code), a = findAirport(table, to.code); if (!d || !a) bad(`JetLoc does not know the airport “${(d ? to : from).code}”.`);
-  if (d === a) bad('the two airports are the same.');
+  if (!from || !to || from === to) bad(tr`the departure and arrival lines are missing. Copy the whole message from Flighty.`);
+  const d = findAirport(table, from.code), a = findAirport(table, to.code); if (!d || !a) bad(tr`JetLoc does not know the airport “${(d ? to : from).code}”.`);
+  if (d === a) bad(tr`the two airports are the same.`);
   const dt = instant(date, from, d.tz), len = lengthOf(lines), least = distance(d.pos, a.pos) / 1150 * H;
   // The message gives no arrival date, so take the day that best matches the flight length, or the first one possible.
   const days = [-1, 0, 1, 2].map(n => instant(new Date(Date.parse(dayOf(dt, a.tz)) + n * 24 * H).toISOString().slice(0, 10), to, a.tz)).filter(t => t - dt >= least);
   const at = len ? days.sort((x, y) => Math.abs(x - dt - len) - Math.abs(y - dt - len))[0] : days[0];
-  if (at === undefined || at - dt > 24 * H || len && Math.abs(at - dt - len) > 3 * H) bad('the times do not fit the flight length. Check the message, or enter it by hand.');
+  if (at === undefined || at - dt > 24 * H || len && Math.abs(at - dt - len) > 3 * H) bad(tr`the times do not fit the flight length. Check the message, or enter it by hand.`);
   const airline = airlineOf(who), side = (x, t, p) => ({ icao: x.icao, iata: x.iata, sched: t, revised: null, runwayTime: null, ...p });
   return { number: airline ? `${airline.iata}${num.toUpperCase()}` : label, date, source: 'flighty', sample: false,
     status: [from, to].some(l => /cancel/i.test(l.status)) ? 'Canceled' : /divert/i.test(to.status) ? 'Diverted' : 'Unknown', airline: airline ?? { name: who },
@@ -57,6 +58,6 @@ function readOne(lines, table) {
 /** Every flight in the pasted text. Throws an error in plain words if any of it cannot be read. */
 export function parseFlighty(text, table) {
   const blocks = []; for (const l of text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe0e\ufe0f]/g, '').split(/\r?\n/).map(x => x.trim()).filter(Boolean)) { if (HEAD.test(l)) blocks.push([l]); else blocks.at(-1)?.push(l); }
-  if (!blocks.length) throw new Error('That does not look like a Flighty message. It should start with a line like “KLM 984 on 23 Dec 2026”.');
+  if (!blocks.length) throw new Error(tr`That does not look like a Flighty message. It should start with a line like “KLM 984 on 23 Dec 2026”.`);
   return blocks.map(b => readOne(b, table));
 }

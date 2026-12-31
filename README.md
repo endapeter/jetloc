@@ -58,11 +58,13 @@ Lydia: a-long-random-code, Sam: a-different-long-code
 - `public/js/taxi.js`: airport maps, gate lookup and likely taxi routes
 - `public/js/connect.js`: connecting flights, the steps between two gates and the time to spare
 - `public/js/window.js`: which side a seat is on, the sun from there and the sights that pass
+- `public/js/i18n.js`, `zh.js`: the language of the app, and its Simplified Chinese text
 - `public/js/sketch.js`: ink lines and watercolour
 - `public/js/app.js`: pages and interaction
 - `functions/_middleware.js`, `_access.js`: the lock
 - `functions/api/`: small proxies that hide keys and cache answers
 - `scripts/build-data.mjs`: rebuilds the offline airport database and coastline
+- `scripts/build-zh.mjs`: rebuilds the Chinese place names and the Chinese font subset
 - `scripts/build-layouts.mjs`: rebuilds the airport maps from the newest Overture Maps release. The first run downloads several gigabytes and takes about five minutes
 
 Flights are stored only in the browser on your device.

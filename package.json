@@ -10,6 +10,7 @@
     "build:data": "node scripts/build-data.mjs",
     "build:layouts": "node scripts/build-layouts.mjs",
     "build:sights": "node scripts/build-sights.mjs",
+    "build:zh": "node scripts/build-zh.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "build": "node scripts/stamp-sw.mjs"
   },
@@ -19,7 +20,9 @@
     "@fontsource/im-fell-english": "^5.3.1",
     "@fontsource/kalam": "^5.3.1",
     "hyparquet": "^1.35.3",
+    "opencc-js": "^1.4.2",
     "sharp": "^0.35.6",
+    "subset-font": "^2.10.0",
     "topojson-client": "^3.1.0",
     "tz-lookup": "^6.1.25",
     "world-atlas": "^2.0.2",
