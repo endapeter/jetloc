@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { connections, possible, tripOf, steps, plan, walkBetween, gpsArrival } from '../public/js/connect.js';
+import { connections, possible, tripOf, steps, plan, walkBetween } from '../public/js/connect.js';
 const ports = new Map(); for (const [icao, iata, name, city, cc, lat, lon, elev, tz, rwy] of JSON.parse(fs.readFileSync(new URL('../public/data/airports.json', import.meta.url)))) if (!ports.has(iata) || rwy.length > ports.get(iata).rwy.length) ports.set(iata, { icao, iata, name, city, cc, pos: [lat, lon], elev, tz, rwy });
 const M = 6e4, H = 36e5, T0 = Date.UTC(2026, 11, 23, 10), at = f => [ports.get(f.dep.iata), ports.get(f.arr.iata)];
 const fly = (from, to, dep, len, more = {}) => ({ id: `${from}${to}${dep}`, status: 'Unknown', dep: { iata: from, sched: T0 + dep * H }, arr: { iata: to, sched: T0 + (dep + len) * H }, ...more });
@@ -32,6 +32,8 @@ test('plan: spare time, latest starts and ticks', () => {
   assert.equal(plan(c, land + 5 * M).spare, 55 * M); assert.equal(plan(c, land + 40 * M).spare, 25 * M); assert.equal(plan(c, land + 100 * M).state, 'risky'); assert.equal(plan(c, land + 110 * M).state, 'lost'); assert.equal(plan(c, T0 + 3 * H).phase, 'gone');
   b.conn = { [a.id]: { done: { off: 1, passport: 1 } } }; assert.equal(plan(c, land + 40 * M).spare, 50 * M); assert.equal(plan(c, land - 5 * M).phase, 'here'); });
 test('plan: overnight and cancelled', () => { const a = fly('LCY', 'AMS', 9, 1), b = fly('AMS', 'OSL', 22, 2), [c] = connections([a, b], at); assert.equal(plan(c, T0).night, true); b.status = 'Canceled'; assert.equal(plan(connections([a, b], at)[0], T0).state, 'cancelled'); });
-test('walk and GPS arrival', () => { assert.deepEqual(walkBetween({ x: 0, y: 0 }, { x: 300, y: 400 }), { metres: 700, minutes: 10, apart: false });
-  assert.equal(walkBetween({ x: 0, y: 0 }, { x: 300, y: 400 }, { taxiways: [{ lane: false, pts: [[0, 200], [300, 200]] }] }).minutes, 20);
-  const t = gpsArrival([T0, 52.3, -5, 11000, 230, 90, 10], ports.get('AMS')); assert.ok(t > T0 + 55 * M && t < T0 + 75 * M); assert.equal(gpsArrival([T0, 52.3, 4, 3000, 230, 90, 10], ports.get('AMS')), null); assert.equal(gpsArrival([T0, 52.3, -5, 0, 5, 90, 10], ports.get('AMS')), null); });
+test('connections: the GPS arrival of the first flight moves the plan', () => {
+  const a = fly('LCY', 'AMS', 0, 1), b = fly('AMS', 'JFK', 3, 8), [c] = connections([a, b], at), before = plan(c, T0).spare; a.arr.revised = T0 + 1.2 * H; a.arr.gps = { stage: 'flying', on: T0 + 1.4 * H, t: T0 + 1.5 * H, at: T0 + H };
+  const p = plan(connections([a, b], at)[0], T0); assert.equal(p.land, T0 + 1.5 * H); assert.equal(before - p.spare, .5 * H); });
+test('walk between gates', () => { assert.deepEqual(walkBetween({ x: 0, y: 0 }, { x: 300, y: 400 }), { metres: 700, minutes: 10, apart: false });
+  assert.equal(walkBetween({ x: 0, y: 0 }, { x: 300, y: 400 }, { taxiways: [{ lane: false, pts: [[0, 200], [300, 200]] }] }).minutes, 20); });
