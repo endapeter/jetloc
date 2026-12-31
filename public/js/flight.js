@@ -22,9 +22,10 @@ const wall = (t, tz) => { const p = Object.fromEntries(new Intl.DateTimeFormat('
 export const offsetHours = (t, tz) => (wall(t, tz) - Math.floor(t / M) * M) / H;
 export const dayOf = (t, tz) => new Date(wall(t, tz)).toISOString().slice(0, 10);
 
-export const depTime = f => f.dep.revised ?? f.dep.sched, arrTime = f => f.arr.revised ?? f.arr.sched;
+/** At the gate. A time from the phone's own GPS wins over an imported or typed one. */
+export const depTime = f => f.dep.revised ?? f.dep.sched, arrTime = f => f.arr.gps?.t ?? f.arr.revised ?? f.arr.sched;
 export function progress(f, now) {
-  const d = f.dep.runwayTime ?? depTime(f) + 15 * M, a = Math.max(f.arr.runwayTime ?? arrTime(f) - 8 * M, d + 10 * M), p = Math.min(1, Math.max(0, (now - d) / (a - d)));
+  const d = f.dep.runwayTime ?? depTime(f) + 15 * M, a = Math.max(f.arr.gps?.on ?? f.arr.runwayTime ?? arrTime(f) - 8 * M, d + 10 * M), p = Math.min(1, Math.max(0, (now - d) / (a - d)));
   const phase = f.status === 'Canceled' ? 'cancelled' : now < depTime(f) ? 'before' : now < d ? 'taxi-out' : now < a ? 'airborne' : now < arrTime(f) ? 'taxi-in' : 'done';
   return { p, phase, off: d, on: a };
 }

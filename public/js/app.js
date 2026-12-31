@@ -6,8 +6,8 @@ import { parseFlighty } from './flighty.js';
 import { readMap, pickGate, knownGate, closedTaxiways, taxiRoute } from './taxi.js';
 import { readSeat, seatSide, sunBySide, sights } from './window.js';
 import { distance, bearing, along, sun, projector, inside, subsolar, sideOf, offset } from './geo.js';
-import { connections, possible, tripOf, otherTerminal, plan, walkBetween, gpsArrival } from './connect.js';
-import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe, jot, logLines } from './track.js';
+import { connections, possible, tripOf, otherTerminal, plan, walkBetween } from './connect.js';
+import { reading, sieve, worth, gap, phaseOf, runwayUsed, arrivalByGPS, gpsLeads, keepGPS, local, globe, jot, logLines } from './track.js';
 import { rng, line, box, hatch, wash, fit, paintSky, PLANE } from './sketch.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -78,7 +78,7 @@ async function refresh(f, manual = false) {
   if (dt - now < 7 * 24 * HOUR) { const iso = t => new Date(t).toISOString().slice(0, 10); job('winds', api(`winds?pts=${F.routePoints(d, a).map(p => p.map(x => x.toFixed(2)).join(',')).join(';')}&from=${iso(dt)}&to=${iso(at)}`), r => { f.winds = r; }); }
   // Schedule lookups cost quota, so they only repeat close to departure.
   const wait = manual ? 5 * MIN : 40 * MIN;
-  if (f.source === 'aerodatabox' && dt - now < 30 * HOUR && now - (f.checked ?? 0) > wait) job('schedule', api(`flight?number=${encodeURIComponent(f.number.replace(/\s/g, ''))}&date=${f.date}`), r => { f.checked = Date.now(); if (r.source !== 'aerodatabox') throw new Error('no schedule'); const x = r.flights.find(x => x.dep.icao === f.dep.icao && x.arr.icao === f.arr.icao); if (x?.dep.sched && x.arr.sched) Object.assign(f, { status: x.status, dep: x.dep, arr: x.arr, aircraft: x.aircraft?.reg || !f.aircraft?.reg ? x.aircraft : f.aircraft }); });
+  if (f.source === 'aerodatabox' && dt - now < 30 * HOUR && now - (f.checked ?? 0) > wait) job('schedule', api(`flight?number=${encodeURIComponent(f.number.replace(/\s/g, ''))}&date=${f.date}`), r => { f.checked = Date.now(); if (r.source !== 'aerodatabox') throw new Error('no schedule'); const x = r.flights.find(x => x.dep.icao === f.dep.icao && x.arr.icao === f.arr.icao); if (x?.dep.sched && x.arr.sched) Object.assign(f, { status: x.status, dep: x.dep, arr: { ...x.arr, gps: f.arr.gps }, aircraft: x.aircraft?.reg || !f.aircraft?.reg ? x.aircraft : f.aircraft }); });
   // Flighty does not give a callsign, so ask for it once. Only trust an answer for the same route.
   if (f.source === 'flighty' && !f.callsign && !f.looked && f.airline?.iata) job('callsign', api(`flight?number=${encodeURIComponent(f.number)}&date=${f.date}`).catch(e => { if (e.code === 'not_found') return { flights: [] }; throw e; }), r => { f.looked = true; const x = r.flights.find(x => ap(x.dep)?.icao === f.dep.icao && ap(x.arr)?.icao === f.arr.icao); if (x) { f.callsign = x.callsign; f.airline = { ...x.airline, ...f.airline }; } });
   for (const x of [d, a]) job('airport maps', airportMap(x.icao), m => { if (m === undefined) throw new Error('no map'); });
@@ -119,7 +119,12 @@ function heroSVG(f, w, d, a) { const p = F.progress(f, Date.now()).p, q = arc(w,
 const skyFor = (f, d) => { const t = F.depTime(f), s = sun(d.pos, t), c = F.conditionsAt(f, d.icao, t)?.base ?? {}, cov = Math.max(0, ...(c.clouds ?? []).map(x => ({ FEW: .25, SCT: .5, BKN: .8, OVC: 1, VV: 1 })[x.cover])), wx = (c.wx ?? []).map(w => w.code).join(' '); return { alt: s.alt, morning: s.az < 180, clouds: cov, storm: /TS/.test(wx), rain: /RA|DZ/.test(wx), snow: /SN|SG/.test(wx), seed: f.id }; };
 const night = () => document.documentElement.dataset.theme === 'night';
 
-function sideBlock(s, a, label) { const t = s.revised ?? s.sched, late = s.revised && Math.abs(s.revised - s.sched) >= 3 * MIN; return `<div><div class="soft small">${label}, ${esc(day(t, a.tz))}</div><div class="clock num">${time(t, a.tz)}</div>${late ? `<div class="was num">${time(s.sched, a.tz)}</div>` : ''}<div class="small soft num">${zulu(t)}</div></div>`; }
+function sideBlock(s, a, label) { const t = s.gps?.t ?? s.revised ?? s.sched, late = Math.abs(t - s.sched) >= 3 * MIN; return `<div><div class="soft small">${label}, ${esc(day(t, a.tz))}</div><div class="clock num">${time(t, a.tz)}</div>${late ? `<div class="was num">${time(s.sched, a.tz)}</div>` : ''}<div class="small soft num">${zulu(t)}</div></div>`; }
+/** Says when the arrival comes from the GPS, and what the timetable says instead. */
+function gpsLine(f) {
+  const g = f.arr.gps; if (!g) return ''; const tz = ends(f)[1].tz, told = f.arr.revised ?? f.arr.sched;
+  return `<p class="soft small" style="text-align:center">${g.stage === 'landed' ? `${g.rough ? 'Your phone’s GPS missed the landing, so touchdown at about' : 'By your phone’s GPS you touched down at'} ${time(g.on, tz)}${g.rough ? ' is an estimate' : ''}. The time at the gate is an estimate.` : `Arrival estimated from your phone’s GPS ${ago(g.at)}.`} ${f.source === 'aerodatabox' ? 'The airline said' : f.source === 'flighty' && !f.arr.revised ? 'Flighty said' : 'The time you saved was'} ${time(told, tz)}.</p>`;
+}
 function flightyLine(f) { if (f.source !== 'flighty') return ''; const { dep, arr, link } = f.flighty, said = [...new Set([dep, arr].filter(Boolean))].map(x => `“${x}”`).join(', then ');
   return `<p class="soft small" style="text-align:center">Times from Flighty, imported ${ago(f.imported)}${said ? `, when it said ${esc(said)}` : ''}. Import it again if they change.${link ? `<br><a class="link" href="${esc(link)}" target="_blank" rel="noopener">Live updates on Flighty</a>` : ''}</p>`; }
 const flightNotes = f => { const [d, a] = ends(f); return F.marginNotes(f, d, a, Date.now(), { dur, side: seatSide(f).side, seen: { dep: seenRunway(f, 'dep'), arr: seenRunway(f, 'arr') } }); };
@@ -137,7 +142,7 @@ function viewFlight(f) {
   <div class="ends">${sideBlock(f.dep, d, 'Leaves')}${sideBlock(f.arr, a, 'Lands')}</div>
   <p class="count" id="count">${esc(countdown(f, now))}</p>
   ${f.status && f.status !== 'Unknown' ? `<p class="soft small" style="text-align:center">Airline status: ${esc(STATUS[f.status] ?? f.status)}</p>` : ''}
-  ${flightyLine(f)}${joinHTML(f)}
+  ${gpsLine(f)}${flightyLine(f)}${joinHTML(f)}
   <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${esc(v)}</dd></div>`).join('')}</dl>
   ${rule('n' + f.id)}<h2>In the margin</h2><div id="margin">${marginHTML(f)}</div>
   ${rule('p' + f.id)}<h2>The aircraft</h2>${model || reg ? `${info?.photo ? `<img class="photo" src="${esc(info.photo)}" alt="Photo of ${esc(reg)}" loading="lazy">` : ''}<p class="lede">${esc(model ?? 'Type not known yet')}${reg ? `, registered ${esc(reg)}` : ''}</p>${info?.owner ? `<p class="soft">Operated by ${esc(info.owner)}. Mode S ${esc(info.hex)}.${info.photo ? ' Photo from airport-data.com.' : ''}</p>` : ''}` : '<p class="soft">No aircraft assigned yet. Airlines often confirm the exact airframe only in the last day or so.</p>'}
@@ -329,18 +334,17 @@ function viewChange() {
 /** The part that changes with the clock. */
 function standingHTML(c) {
   const p = planOf(c), land = c.hub, out = c.hub2, left = p.closes - Date.now();
-  const spare = dur(Math.floor(p.spare / (5 * MIN)) * 5 * MIN), late = c.prev.arr.revised > c.prev.arr.sched;
+  const spare = dur(Math.floor(p.spare / (5 * MIN)) * 5 * MIN), late = p.land > c.prev.arr.sched;
   const line_ = { before: p.gap < 0 ? 'The flights overlap' : `${dur(p.gap)} on the ground`, inbound: `At the gate in about ${dur(p.land - Date.now())}`, here: left > 0 ? `Gate closes in about ${dur(left)}` : 'The gate has probably closed', gone: `${c.next.number} left ${ago(p.leave)}` }[p.phase];
   const say = { cancelled: 'One of these flights is listed as cancelled. Ask the airline to rebook you before you join a queue.', lost: `${c.next.number} should close its gate before you can get there. If both flights are on one booking, the airline has to rebook you, so look for its transfer desk or app.`,
     risky: `JetLoc’s allowances come to ${dur(-p.spare)} more than you have. ${p.phase === 'here' ? 'Go now, and ask staff to let you through the queues.' : p.phase === 'inbound' ? 'Tell the crew before you land, and ask staff to let you through the queues.' : 'Ask the airline whether that is long enough, and tick off anything below that you do not need.'}`, tight: `${p.spare < 5 * MIN ? 'Almost nothing' : `About ${spare}`} to spare. ${p.phase === 'here' ? 'Go straight to your gate.' : 'Be ready to go straight to your next gate.'}`,
     fine: `About ${spare} to spare after everything below.`, long: `About ${spare} to spare after everything below.`, gone: 'This connection is behind you.' }[p.state];
   const more = p.phase !== 'here' && p.phase !== 'gone' && p.spare > 5 * MIN && p.spare < 4 * HOUR && p.state !== 'cancelled' ? ` You could land ${late ? `another ${spare} later` : `${spare} late`} and still make it.` : '';
-  const eta = p.phase === 'inbound' ? gpsArrival(fixFor(c.prev), c.hub) : null, near = eta && Math.round(eta / (5 * MIN)) * 5 * MIN;
   return `<p class="count" style="text-align:left">${esc(line_)}</p><div class="cat" style="--c:${stateInk(p)}">${dab('var(--c)', c.id)}<span>${stateText(p)}</span></div><p class="lede">${esc(say + more)}</p>
   ${p.phase === 'gone' || p.gap <= 0 ? '' : timeline(c, p)}
   <div class="ends">${sideBlock(c.prev.arr, land, `${c.prev.number} lands`)}${sideBlock(c.next.dep, out, `${c.next.number} leaves`)}</div>
   ${p.phase === 'gone' ? '' : `<p class="soft small">Boarding from about ${time(p.boards, out.tz)}, gate closing about ${time(p.closes, out.tz)}. Estimates: your boarding pass has the real times.</p>`}
-  ${near && Math.abs(near - p.land) >= 5 * MIN ? `<p>Going by your GPS, you could be at the gate about ${time(near, land.tz)}, ${dur(Math.abs(near - p.land))} ${near > p.land ? 'later' : 'earlier'} than planned. A rough estimate.</p><button class="link" data-act="gpstime" data-v="${near}">Use ${time(near, land.tz)}</button>` : ''}`;
+  ${gpsLine(c.prev)}`;
 }
 /** The wait as one pen line: the steps, the time to spare, and the gate closing. */
 function timeline(c, p) {
@@ -387,11 +391,11 @@ function changeNotes(c) {
   const ready = [c.prev, c.next].every(f => f.updated && f.wx) && (c.swap || S.maps.has(c.hub.icao)); add(ready ? 0 : 1, ready ? 'Both flights are saved on this phone, so this page works in airplane mode.' : 'Not everything is saved for offline yet. Keep JetLoc open for a moment with a connection.', ready ? { ink: 'var(--green)' } : {});
   return `${rule('c3')}<h2>In the margin</h2>${notesHTML(out.map((n, i) => [n, i]).sort(([a, i], [b, j]) => b.level - a.level || i - j).map(x => x[0]), c.id)}`;
 }
-const shiftsHTML = c => [[c.prev, 'arr', 'lands', c.hub], [c.next, 'dep', 'leaves', c.hub2]].map(([f, end, word, a]) => { const s = f[end], t = s.revised ?? s.sched, d = t - s.sched, b = (v, l) => `<button data-act="shift" data-end="${end}" data-v="${v}" aria-label="${esc(`${f.number} ${word} ${Math.abs(v)} min ${v > 0 ? 'later' : 'earlier'}`)}">${l}</button>`;
-  return `<div class="shift"><p><b>${esc(f.number)}</b> ${word} <span class="num">${time(t, a.tz)}</span>${d ? `<br><span class="soft">${dur(Math.abs(d))} ${d > 0 ? 'late' : 'early'}. </span><button class="link" data-act="shift" data-end="${end}" data-v="0">Undo</button>` : '<br><span class="soft">As scheduled</span>'}</p><div class="ends-pick">${b(-5, '−5')}${b(5, '+5')}${b(15, '+15')}</div></div>`; }).join('');
+const shiftsHTML = c => [[c.prev, 'arr', 'lands', c.hub], [c.next, 'dep', 'leaves', c.hub2]].map(([f, end, word, a]) => { const s = f[end], t = s.gps?.t ?? s.revised ?? s.sched, d = Math.round((t - s.sched) / MIN) * MIN, led = gpsLeads(s.gps, Date.now()), b = (v, l) => `<button data-act="shift" data-end="${end}" data-v="${v}" aria-label="${esc(`${f.number} ${word} ${Math.abs(v)} min ${v > 0 ? 'later' : 'earlier'}`)}">${l}</button>`;
+  return `<div class="shift"><p><b>${esc(f.number)}</b> ${word} <span class="num">${time(t, a.tz)}</span>${d ? `<br><span class="soft">${dur(Math.abs(d))} ${d > 0 ? 'late' : 'early'}${led ? ', by your GPS' : ''}. </span>${led ? '' : `<button class="link" data-act="shift" data-end="${end}" data-v="0">Undo</button>`}` : `<br><span class="soft">As scheduled${led ? ', by your GPS' : ''}</span>`}</p>${led ? '' : `<div class="ends-pick">${b(-5, '−5')}${b(5, '+5')}${b(15, '+15')}</div>`}</div>`; }).join('');
 /** Moves the landing of the first flight, or the departure of the second and its landing with it. null goes back to the timetable. */
 async function shift(c, end, by) {
-  const f = end === 'arr' ? c.prev : c.next, set = k => { const s = f[k], t = by === null ? s.sched : (s.revised ?? s.sched) + by; f[k] = { ...s, runwayTime: null, revised: t === s.sched ? null : t }; };
+  const f = end === 'arr' ? c.prev : c.next, set = k => { const s = f[k], t = by === null ? s.sched : (s.gps?.t ?? s.revised ?? s.sched) + by; f[k] = { ...s, gps: null, runwayTime: null, revised: t === s.sched ? null : t }; };
   S.link = c.id; set(end); if (end === 'dep') set('arr'); await save(f); showChange();
 }
 /** Redraws what depends on the clock, the gates and the ticks. The boxes being typed in are left alone. */
@@ -598,6 +602,12 @@ function recording(f, p) {
   if (!S.phase || p[0] < F.depTime(f) - 90 * MIN || p[0] > F.arrTime(f) + 12 * HOUR) return false;
   const down = seenRunway(f, 'arr'); return !(down?.stage === 'used' && p[0] - down.t > HOUR);
 }
+/** Lets the GPS set the arrival, and shows it at once where it matters. */
+function timed(f, p, t, d, a) {
+  const was = f.arr.gps ?? null, plan = { off: f.dep.runwayTime ?? F.depTime(f) + 15 * MIN, on: (f.arr.revised ?? f.arr.sched) - 8 * MIN }, g = arrivalByGPS(was, t.pts, p, S.phase, d, a, plan); if (g === was) return;
+  f.arr = { ...f.arr, gps: g }; const moved = g.t !== was?.t || g.stage !== was?.stage; if (g.stage !== was?.stage || Date.now() - (t.timed ?? 0) > MIN) { t.timed = Date.now(); save(f); }
+  if (moved && document.visibilityState === 'visible') { if (S.tab === 'change') showChange(); else if (S.tab === 'flight' && cur() === f && Date.now() - (t.shown ?? 0) > 20000) { t.shown = Date.now(); render(true); } }
+}
 function onFix(raw) {
   const f = S.list.find(x => x.id === S.rec); if (!f || S.watch === null) return; const p = reading(raw, S.gps?.p); if (!p) return;
   // A coarse guess from the network must not push out a good satellite fix.
@@ -608,6 +618,7 @@ function onFix(raw) {
   const ph = phaseOf(p, d, a, was); if (ph === was || first || ph === S.next) S.phase = ph; S.next = ph;
   if (recording(f, p) && worth(t.pts.at(-1), p)) { t.pts.push(p); saveTrack(); }
   if (S.phase !== was) { if (S.phase === 'approach' || S.phase === 'taxi-in') S.end = 'arr'; if (S.view === S.phase) S.view = null; for (const x of [d, a]) if (!S.maps.has(x.icao)) airportMap(x.icao).catch(() => {}); }
+  if (recording(f, p)) timed(f, p, t, d, a);
   const now = runs(), told = now !== ran; S.ran = now;
   if (told) for (const k of ['dep', 'arr']) { const s = seenRunway(f, k); if (s?.stage === 'used' && s.ids.length === 1 && !f.used?.[k]) { f.used = { ...f.used, [k]: s.ids[0] }; if (f.taxi?.[k]?.runway) f.taxi = { ...f.taxi, [k]: { ...f.taxi[k], runway: null } }; save(f); if (Date.now() - s.t < MIN) toast(k === 'dep' ? `Taking off on runway ${s.ids[0]}.` : `Down on runway ${s.ids[0]}.`); } }
   if (cur() !== f || document.visibilityState !== 'visible') return; pulse();
@@ -722,7 +733,7 @@ function viewLog() {
   ${flown.length ? `${rule('l3')}<h2>So far</h2><dl class="facts">${[['Flights', flown.length], ['Distance', dist(km)], ['In the air', dur(hrs)], ['Airports', ports.size], ['Types', types.size || null], ['Round the world', `${(km / 40075).toFixed(2)}×`]].filter(x => x[1] !== null).map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>` : ''}
   ${rule('l4')}<h2>Settings</h2>${choice('Paper', 'theme', [['auto', 'Match phone'], ['day', 'Day'], ['night', 'Night']])}<div class="two">${choice('Temperature', 'temp', [['C', 'Celsius'], ['F', 'Fahrenheit']])}${choice('Distance', 'dist', [['km', 'Kilometres'], ['mi', 'Miles'], ['nm', 'Nautical miles']])}</div>
   <h3>Backup</h3><p class="soft">Flights are stored only on this phone. A backup holds your flights but not your GPS trails or logs.</p><div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn" data-act="import">Restore</button></div><input type="file" id="file" accept="application/json,.json" hidden>
-  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines, cities and sights: Natural Earth.</p>`;
+  ${rule('l5')}<h3>About the data</h3><p class="soft small">For enthusiasts, never for flying or dispatch. Times and gates can change; trust the airport screens. Weather and SIGMETs: NOAA Aviation Weather Center. Schedules: Flighty messages you import, times you type, or AeroDataBox if connected; when GPS is on, it sets the arrival time. Routes and airframes: adsbdb. Positions: FlyItalyADSB (flyitalyadsb.com, CC BY-SA 4.0) and adsb.lol. D-ATIS: atis.info. Delays: FAA. Winds: Open-Meteo. Airports: OurAirports. Airport maps: © OpenStreetMap contributors (ODbL), through Overture Maps. Coastlines, cities and sights: Natural Earth.</p>`;
 }
 const dayYear = (t, tz) => F.dayOf(t, tz).slice(0, 4);
 const choice = (l, k, o) => `<label><span>${l}</span><select data-set="${k}">${o.map(([v, t]) => `<option value="${v}" ${S.set[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
@@ -781,7 +792,7 @@ async function fromFlighty(form) {
   const text = form.text.value; if (!text.trim()) return err('Paste the message from Flighty first.');
   let all; try { all = parseFlighty(text, S.table); } catch (e) { return err(e.message); }
   // A second import of the same flight updates it. Details that Flighty left out are kept.
-  const fresh = all.map(x => { const old = S.list.find(f => f.id === flightId(x)); return { ...x, imported: Date.now(), airline: { ...old?.airline, ...x.airline }, dep: { ...old?.dep, ...x.dep }, arr: { ...old?.arr, ...x.arr } }; });
+  const fresh = all.map(x => { const old = S.list.find(f => f.id === flightId(x)); return { ...x, imported: Date.now(), airline: { ...old?.airline, ...x.airline }, dep: { ...old?.dep, ...x.dep }, arr: { ...old?.arr, ...x.arr, gps: keepGPS(old, { dep: { ...old?.dep, ...x.dep }, arr: { ...old?.arr, ...x.arr } }, Date.now()) } }; });
   const before = links(); fresh.sort((x, y) => x.dep.sched - y.dep.sched);
   for (const x of fresh.slice(1)) { const id = flightId(x), f = { ...S.list.find(q => q.id === id), ...x, id }; S.list = [...S.list.filter(q => q.id !== id), f]; await save(f); }
   await adopt(fresh[0]); if (fresh.length > 1) { const c = joined(before); toast(`${fresh.length} flights imported. ${c ? `Connection found: ${waitText(c)}.` : 'The others are in the logbook.'}`); }
@@ -798,7 +809,7 @@ function fromHand(form) {
   adopt({ ...v, number: g('number'), date: form.date.value, source: same && v.dep.sched === dt && v.arr.sched === at ? v.source : 'hand', status: v.status ?? 'Unknown', dep: { ...keep(v.dep, d, dt), gate: g('gate') || null, terminal: g('term') || null }, arr: { ...keep(v.arr, a, at), gate: g('agate') || null, terminal: g('aterm') || null }, aircraft: reg ? { ...(v.aircraft?.reg === reg ? v.aircraft : {}), reg } : v.aircraft?.model ? { model: v.aircraft.model } : null, ...(v.aircraft?.reg !== (reg || undefined) ? { plane: null } : {}), ...(same ? {} : { wx: null, winds: null, hazards: null, airport: null }) });
 }
 const flightId = x => { const [d, a] = ends(x); return x.id ?? `${x.number.replace(/\s/g, '')}-${x.date}-${d.iata}${a.iata}`; };
-async function adopt(x) { const before = links(), [d, a] = ends(x), id = flightId(x), old = S.list.find(f => f.id === id); x.dep = { ...x.dep, icao: d.icao, iata: d.iata }; x.arr = { ...x.arr, icao: a.icao, iata: a.iata }; const f = { ...old, ...x, id, checked: x.source === 'aerodatabox' && !x.id ? Date.now() : x.checked ?? old?.checked };
+async function adopt(x) { const before = links(), [d, a] = ends(x), id = flightId(x), old = S.list.find(f => f.id === id); x.dep = { ...x.dep, icao: d.icao, iata: d.iata }; x.arr = { ...x.arr, icao: a.icao, iata: a.iata }; x.arr.gps = keepGPS(old, x, Date.now()); const f = { ...old, ...x, id, checked: x.source === 'aerodatabox' && !x.id ? Date.now() : x.checked ?? old?.checked };
   S.list = [...S.list.filter(q => q.id !== id), f]; S.id = id; S.view = null; S.tab = 'flight'; S.end = 'dep'; await save(f); kv.set('last', id); sheet.close(); render(); const c = joined(before); if (c) toast(`Connection found: ${waitText(c)}.`); navigator.storage?.persist?.(); refresh(f).then(auto); }
 async function sample() { const t = Math.ceil((Date.now() + 2.5 * HOUR) / (5 * MIN)) * 5 * MIN, land = t + 415 * MIN, on = land + 125 * MIN;
   const next = { id: 'sample-onward', number: 'BA438', callsign: 'BAW438', airline: { name: 'British Airways', iata: 'BA', icao: 'BAW' }, sample: true, source: 'sample', status: 'Unknown', date: F.dayOf(on, 'Europe/London'), dep: { icao: 'EGLL', iata: 'LHR', sched: on, terminal: '5', gate: 'A12' }, arr: { icao: 'EHAM', iata: 'AMS', sched: on + 80 * MIN } };
@@ -818,13 +829,13 @@ const ACT = {
   paste: async () => { const f = cur(), t = $('#paste').value, n = parseNotams(t); if (!t.trim()) return toast('Paste some NOTAM text first.'); if (!n.length) return toast('No NOTAMs recognised. Include the number and the A) to E) lines, or the US “!JFK 12/345” style.'); const added = mergeNotams(f, n); await save(f); $('#paste').value = ''; render(true); toast(`${n.length} read, ${Math.max(0, added)} new.`); },
   clearnotams: async () => { const f = cur(); f.notams = []; await save(f); render(true); toast('Notices cleared.'); }, showall: (_, b) => { S.showAll = b.checked; render(true); },
   gps: () => S.watch === null ? startGPS() : stopGPS(), view: v => { S.view = v && !(v === S.phase && fixFor(cur())) ? v : null; $('#legs').innerHTML = legsHTML(cur()); drawMap(cur()).catch(e => console.error(e)); }, awake: (_, b) => { S.set.awake = b.checked; kv.set('settings', S.set); keepAwake(); },
-  wipe: () => { sheet.innerHTML = '<h2>Clear this trail?</h2><p>This deletes the saved GPS trail of this flight from this phone. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallywipe">Clear the trail</button><button class="link" data-act="close">Keep it</button></div>'; show(); },
+  wipe: () => { sheet.innerHTML = '<h2>Clear this trail?</h2><p>This deletes the saved GPS trail of this flight from this phone, and any arrival time that came from it. It cannot be undone.</p><div class="row acts"><button class="btn solid" data-act="reallywipe">Clear the trail</button><button class="link" data-act="close">Keep it</button></div>'; show(); },
   copylog: async () => { const f = cur(), text = [`JetLoc GPS log, ${f.number}, ${f.date}`, navigator.userAgent, matchMedia('(display-mode: standalone)').matches ? 'Opened from the home screen' : 'Opened in the browser', '', ...logLines(openLog(f.id).list).map(l => l.join('  '))].join('\n'); try { await navigator.clipboard.writeText(text); toast('GPS log copied.'); } catch { toast('This phone would not copy it. A screenshot works too.'); } },
-  reallywipe: async () => { const f = cur(); S.tracks.set(f.id, { pts: [], loaded: true, saved: 0, v: 0 }); await kv.del(`track:${f.id}`).catch(() => {}); sheet.close(); render(true); toast('Trail cleared.'); },
+  reallywipe: async () => { const f = cur(); if (f.arr.gps) { f.arr = { ...f.arr, gps: null }; await save(f); } S.tracks.set(f.id, { pts: [], loaded: true, saved: 0, v: 0 }); await kv.del(`track:${f.id}`).catch(() => {}); sheet.close(); render(true); toast('Trail cleared.'); },
   export: () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'jetloc', version: 1, flights: S.list }, (k, v) => v === Infinity ? 'Infinity' : v)], { type: 'application/json' })), a = document.createElement('a'); a.href = u; a.download = `jetloc-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }, import: () => $('#file').click(),
   hop: v => { S.id = v; S.view = null; S.end = 'dep'; kv.set('last', v); render(); auto(); }, link: v => { S.link = v; S.tab = 'change'; render(); }, onward: () => { const f = cur(), a = ends(f)[1]; askAdd({ from: a, date: F.dayOf(F.arrTime(f), a.tz) }); },
   step: (v, b) => { const c = link(), done = { ...mine(c).done }; if (b.checked) done[v] = Date.now(); else delete done[v]; keep(c, { done }); showChange(); },
-  shift: (v, b) => { const c = link(), end = b.dataset.end; shift(c, end, v === '0' ? null : +v * MIN); }, gpstime: v => shift(link(), 'arr', +v - F.arrTime(link().prev)),
+  shift: (v, b) => { const c = link(), end = b.dataset.end; shift(c, end, v === '0' ? null : +v * MIN); },
   apart: async v => { const c = links().find(x => x.id === v); await keep(c, { off: true, on: false }); S.tab = 'flight'; render(); toast('Kept as two separate flights.'); },
   joinup: async v => { const c = possible(S.list, ends).find(x => x.id === v); await keep(c, { off: false, on: true }); S.link = v; S.tab = 'change'; render(); },
   update: () => { S.reload = true; S.waiting?.postMessage('update'); },

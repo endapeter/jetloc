@@ -93,9 +93,3 @@ export function plan(c, now, opt) {
   const night = leave - land > 6 * H && dayOf(land, hub2.tz) !== dayOf(leave, hub2.tz);
   return { land, leave, boards, closes, start, need, spare, phase, state, night, gap: leave - land, steps: list };
 }
-
-/** Arrival at the gate going by the GPS: the distance left at this speed, and an allowance for the approach and the taxi. Only sensible at cruise. */
-export function gpsArrival(fix, airport) {
-  if (!fix || !(fix[4] > 150)) return null; const km = distance([fix[1], fix[2]], airport.pos); if (km < 200) return null;
-  return fix[0] + km * 1.03 * 1000 / fix[4] * 1000 + 15 * M;
-}

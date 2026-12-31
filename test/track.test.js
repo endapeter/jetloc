@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { reading, sieve, worth, gap, phaseOf, runwayUsed, local, globe, jot, logLines } from '../public/js/track.js';
-import { readMap } from '../public/js/taxi.js'; import { offset, distance } from '../public/js/geo.js';
+import { reading, sieve, worth, gap, phaseOf, runwayUsed, arrivalByGPS, gpsLeads, keepGPS, local, globe, jot, logLines } from '../public/js/track.js';
+import { readMap } from '../public/js/taxi.js'; import { offset, distance, along } from '../public/js/geo.js'; import { arrTime, progress } from '../public/js/flight.js';
 const read = p => JSON.parse(fs.readFileSync(new URL(`../public/data/${p}.json`, import.meta.url))), rows = read('airports');
 const ap = i => { const r = rows.find(x => x[0] === i); return { icao: i, iata: r[1], pos: [r[5], r[6]], elev: r[7], rwy: r[9] }; }, map = i => readMap(read(`layouts/${i}`));
 const AMS = ap('EHAM'), ACC = ap('DGAA'), T = Date.UTC(2026, 11, 23, 13, 30), fix = (o, prev) => reading({ coords: { latitude: 0, longitude: 0, altitude: null, speed: null, heading: null, accuracy: 10, ...o }, timestamp: o.t ?? T }, prev, o.t ?? T);
@@ -51,3 +51,35 @@ test('the GPS log folds repeats, shows gaps and holds no position', () => {
   jot(l, 'fix', t + 9e5, { acc: 12 }); assert.equal(l.length, 5); jot(l, 'hide', t + 9e5); jot(l, 'show', t + 91e4); jot(l, 'fix', t + 91e4, { acc: 8 }); assert.equal(l.length, 8);
   const lines = logLines(l); assert.equal(lines[0][0], '2026-12-23 13:30:00Z'); assert.match(lines[1].join(' '), /^13:30:00–14:11:35Z Phone could not get a position, 500 times: unknown$/); assert.match(lines[2][1], /600 readings, accurate to 10 to 14 m/); for (const e of l) assert.ok(!('lat' in e) && !Array.isArray(e.d)); });
 test('the GPS log stays small', () => { const l = []; for (let i = 0; i < 2000; i++) jot(l, i % 2 ? 'hide' : 'show', T + i * 1000); assert.equal(l.length, 400); assert.equal(l.at(-1).t, T + 1999e3); });
+
+/** A flight from Accra to Amsterdam, one fix every 10 s: [speed m/s, height m] by km flown and km left. asleep: no fixes between these times after takeoff, in minutes. It flies 3% further than the shortest path, as real routes do. */
+const MIN = 6e4, WAY = distance(ACC.pos, AMS.pos), PLAN = { off: T, on: T + 400 * MIN };
+function journey({ asleep = [0, 0], cruise = 240 } = {}) {
+  let km = 0, t = T, was = null, phase = null, down = null, stop = 0; const pts = [], seen = [];
+  while (t < T + 600 * MIN) {
+    const left = WAY - km, slow = 72 + 1.5 * left, v = down === null ? Math.min(cruise, 80 + km * 1.1, slow) : (t - down) < 6 * MIN ? 8 : 0, alt = down === null ? Math.min(11000, km * 60, left * 55) : 0, hdg = 0;
+    const [lat, lon] = down === null ? along(ACC.pos, AMS.pos, Math.min(1, km / WAY)) : AMS.pos, p = [t, lat, lon, alt + (left < WAY / 2 ? AMS : ACC).elev * .3048, v, hdg, 10], m = (t - T) / MIN;
+    if (!(m > asleep[0] && m < asleep[1])) { phase = phaseOf(p, ACC, AMS, phase); pts.push(p); was = arrivalByGPS(was, pts, p, phase, ACC, AMS, PLAN); seen.push([t, was, phase]); }
+    if (down !== null && (stop += 1) > 90) break; if (down === null && (km += v / 103) >= WAY) down = t; t += 10000;
+  }
+  return { down, seen, last: was };
+}
+test('arrival by GPS: close all the way, and settled on touchdown', () => {
+  const { down, seen, last } = journey(), fly = seen.filter(([, g]) => g?.stage === 'flying'); assert.ok(fly.length > 1000);
+  for (const [t, g] of fly) assert.ok(Math.abs(g.on - down) < Math.max(4 * MIN, (down - t) * .05), `${Math.round((down - t) / MIN)} min out: off by ${Math.round((g.on - down) / MIN)} min`);
+  assert.ok(seen.filter(([, , p]) => p === 'climb').every(([, g]) => !g)); assert.ok(new Set(fly.map(([, g]) => g.t)).size < 25);
+  assert.equal(last.stage, 'landed'); assert.ok(!last.rough); assert.ok(Math.abs(last.on - down) < MIN); assert.equal(last.t, last.on + 8 * MIN); });
+test('arrival by GPS: asleep at touchdown is a guess between the last fix and the next', () => {
+  const full = journey(), m = (full.down - T) / MIN, { last } = journey({ asleep: [m - 30, m + 4] }); assert.equal(last.stage, 'landed'); assert.equal(last.rough, true); assert.ok(Math.abs(last.on - full.down) < 5 * MIN); });
+test('arrival by GPS: a long taxi moves the gate, a ride into town does not', () => {
+  const g = { stage: 'landed', on: T, t: T + 8 * MIN, at: T }, on = (was, min, v) => arrivalByGPS(was, [], [T + min * MIN, ...AMS.pos, 0, v, 0, 10], 'taxi-in', ACC, AMS, PLAN); let x = g;
+  for (let i = 1; i <= 14; i++) x = on(x, i, 7); assert.equal(x.t, T + 15 * MIN); assert.equal(on(x, 16, 1.2), x); assert.equal(on(x, 40, 15), x);
+  assert.equal(arrivalByGPS(x, [], [T + 30 * MIN, 52, 4.76, 0, 80, 0, 10], 'approach', ACC, AMS, PLAN), x); });
+test('arrival by GPS: nothing for someone who only waits at the airport, or stands still', () => {
+  const p = [PLAN.on, ...AMS.pos, 0, 5, 0, 10]; assert.equal(arrivalByGPS(null, [p], p, 'taxi-in', ACC, AMS, PLAN), null); const q = [T, 51, 4, 0, 60, 0, 10]; assert.equal(arrivalByGPS(null, [q], q, 'cruise', ACC, AMS, PLAN), null); });
+test('arrival by GPS: wins over imported and typed times, until a newer time replaces an old estimate', () => {
+  const g = { stage: 'flying', on: T + 50 * MIN, t: T + 58 * MIN, at: T }, f = { status: 'Unknown', dep: { icao: 'DGAA', sched: T - 300 * MIN }, arr: { icao: 'EHAM', sched: T + 30 * MIN, revised: T + 40 * MIN } }, h = { ...f, arr: { ...f.arr, gps: g } };
+  assert.equal(arrTime(f), T + 40 * MIN); assert.equal(arrTime(h), g.t); assert.equal(progress(h, T).on, g.on);
+  const later = { dep: f.dep, arr: { ...f.arr, sched: T + 90 * MIN } }, tomorrow = { dep: { ...f.dep, sched: f.dep.sched + 1440 * MIN }, arr: later.arr };
+  assert.equal(keepGPS(h, f, T + 60 * MIN), g); assert.equal(keepGPS(h, later, T + MIN), g); assert.equal(keepGPS(h, later, T + 30 * MIN), null); assert.equal(keepGPS(h, tomorrow, T), null); assert.equal(keepGPS(undefined, f, T), null);
+  assert.ok(gpsLeads({ ...g, stage: 'landed' }, T + 1e9)); assert.ok(!gpsLeads(null, T)); });

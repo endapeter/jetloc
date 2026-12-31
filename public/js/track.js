@@ -104,6 +104,49 @@ export function runwayUsed(map, ap, points, kind) {
   return best('used', 2) ?? (kind === 'dep' ? best('lined', 1) : best('approach', 3));
 }
 
+/* ---------- the time of arrival ---------- */
+/** From touchdown to the gate, the same allowance as the timetable gets in progress(). */
+const TAXI = 8 * MIN;
+/** Time left to touchdown in ms: this speed for most of the way, then slowing down as airliners do, and up to 2 min for lining up. */
+function glide(km, v) {
+  const speed = d => Math.min(v, 70 + 1.6 * d), slow = Math.min(km, Math.max(0, (v - 70) / 1.6));
+  let s = Math.max(0, km - slow) * 1000 / v; for (let i = 0; i < 20; i++) s += slow / 20 * 1000 / speed((i + .5) * slow / 20);
+  return (s * 1.03 + Math.min(1, km / 40) * 120) * 1000;
+}
+/**
+ * The arrival that the GPS points to, as { t: at the gate, on: touchdown, at: the fix it rests on, stage: 'flying' or 'landed' }, or the last answer when this fix cannot tell.
+ * It wins over imported and typed times. points: the trail. p: the newest fix. phase: from phaseOf(). plan: { off, on } by the timetable.
+ * While flying it is an estimate. After landing, `rough` means that the phone was asleep at touchdown, so that time is a guess too.
+ */
+export function arrivalByGPS(was, points, p, phase, dep, arr, plan) {
+  const old = was ?? null, km = distance(pos(p), arr.pos), settled = old?.stage === 'landed' && p[0] - old.on > 10 * MIN;
+  if (phase === 'taxi-in') {
+    if (old?.stage === 'landed') {
+      // Still rolling: the gate is not reached yet. A long stop or a slow walk ends it, so that a ride into town does not count.
+      if (!(p[4] > 2.5) || p[0] - old.at > 5 * MIN || p[0] - old.on > 45 * MIN) return old; return { ...old, at: p[0], t: Math.max(old.t, p[0] + MIN) };
+    }
+    // Only for someone who was seen flying, not for someone who waits at the airport.
+    const air = points.findLast(q => q[0] < p[0] && q[4] >= 60 && q[0] > plan.off - 90 * MIN); if (!air && !old) return null;
+    const from = air?.[0] ?? old.at, soonest = air ? from + distance(pos(air), arr.pos) * 1000 / 300 * 1000 : from, rough = p[0] - from > 2 * MIN;
+    if (p[0] < soonest - MIN) return old;
+    const on = rough ? Math.min(p[0], Math.max(soonest, old?.on ?? plan.on)) : from; return { stage: 'landed', on, t: Math.max(on + TAXI, p[4] > 2.5 ? p[0] + MIN : 0), at: p[0], ...(rough ? { rough } : {}) };
+  }
+  if (settled || phase !== 'cruise' && phase !== 'approach' || !(p[4] > (km > 40 ? 110 : 50))) return old;
+  // Far out, the speed only says something once the climb is over.
+  const last = points.filter(q => p[0] - q[0] < 1.5 * MIN && q[0] < p[0] && q[4] !== null), v = [...last, p].reduce((s, q) => s + q[4], 0) / (last.length + 1);
+  if (km > 150) { const q = last[0]; if (!q || p[0] - q[0] < 40000 || p[4] > q[4] * 1.06 || p[3] !== null && (p[3] < 4500 || q[3] !== null && p[3] - q[3] > 100)) return old; }
+  const left = glide(km, v), on = p[0] + left, keep = old?.stage === 'flying' && Math.abs(on - old.on) < Math.max(45000, left * .01);
+  // Small changes are left out, so that the time on the page does not flicker.
+  if (keep) return { ...old, at: p[0] }; const m = Math.round(on / MIN) * MIN; return { stage: 'flying', on: m, t: m + TAXI, at: p[0] };
+}
+/** The GPS arrival is being kept up to date, or is final. Otherwise a newer time from the user may replace it. */
+export const gpsLeads = (g, now) => !!g && (g.stage === 'landed' || now - g.at < 10 * MIN);
+/** What is left of a GPS arrival after the flight was imported or edited again. A new time replaces an old estimate; another day replaces everything. */
+export function keepGPS(old, next, now) {
+  const g = old?.arr.gps; if (!g || old.arr.icao !== next.arr.icao || old.dep.icao !== next.dep.icao || Math.abs(next.dep.sched - old.dep.sched) > 12 * 60 * MIN) return null;
+  return next.arr.sched === old.arr.sched || gpsLeads(g, now) ? g : null;
+}
+
 /* ---------- the GPS log ---------- */
 const LOG_MAX = 400;
 /**
