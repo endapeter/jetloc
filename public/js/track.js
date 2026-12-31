@@ -1,6 +1,7 @@
 // The GPS trail: which fixes to keep, which part of the flight they show, and which runway was really used.
 // No DOM and no network. A saved point is [time, lat, lon, altitude m, speed m/s, heading, accuracy m].
 import { distance, bearing } from './geo.js';
+import { tr } from './i18n.js';
 
 const MIN = 6e4, M = 111195, KM_FIELD = 9;
 const turn = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
@@ -163,10 +164,10 @@ export function jot(log, k, t, { d = null, acc = null } = {}) {
   return log;
 }
 const SAYS = {
-  start: () => 'GPS started', stop: () => 'GPS stopped', resume: () => 'JetLoc was reopened and started GPS again', hide: () => 'JetLoc left the screen, so the phone may pause GPS', show: () => 'JetLoc came back and started a new search',
-  allowed: e => `Location permission: ${e.d}`, fix: e => `Position found${e.n > 1 ? `, ${e.n} readings` : ''}, accurate to ${e.best === e.worst ? '' : `${e.best} to `}${e.worst} m`,
-  coarse: e => `Rough position ignored${e.n > 1 ? `, ${e.n} times` : ''}, accurate only to ${e.worst} m`, jump: e => `Sudden jump ignored${e.n > 1 ? `, ${e.n} times` : ''}`,
-  error: e => `Phone could not get a position${e.n > 1 ? `, ${e.n} times` : ''}${e.d ? `: ${e.d}` : ''}`, timeout: e => `No answer from the phone for 2 minutes${e.n > 1 ? `, ${e.n} times` : ''}`, blocked: e => `Location is blocked${e.d ? `: ${e.d}` : ''}`,
+  start: () => tr`GPS started`, stop: () => tr`GPS stopped`, resume: () => tr`JetLoc was reopened and started GPS again`, hide: () => tr`JetLoc left the screen, so the phone may pause GPS`, show: () => tr`JetLoc came back and started a new search`,
+  allowed: e => tr`Location permission: ${tr(e.d)}`, fix: e => tr`Position found${e.n > 1 ? tr`, ${e.n} readings` : ''}, accurate to ${e.best === e.worst ? '' : tr`${e.best} to `}${e.worst} m`,
+  coarse: e => tr`Rough position ignored${e.n > 1 ? tr`, ${e.n} times` : ''}, accurate only to ${e.worst} m`, jump: e => tr`Sudden jump ignored${e.n > 1 ? tr`, ${e.n} times` : ''}`,
+  error: e => tr`Phone could not get a position${e.n > 1 ? tr`, ${e.n} times` : ''}${e.d ? `: ${e.d}` : ''}`, timeout: e => tr`No answer from the phone for 2 minutes${e.n > 1 ? tr`, ${e.n} times` : ''}`, blocked: e => tr`Location is blocked${e.d ? `: ${e.d}` : ''}`,
 };
 /** The log as lines of [time, words]. */
 export const logLines = log => { const z = t => new Date(t).toISOString(), at = (t, s) => z(t).slice(11, s ? 19 : 16);

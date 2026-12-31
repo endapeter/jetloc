@@ -2,6 +2,7 @@
 // No DOM and no network, so it works in airplane mode and in Node. The minutes are allowances, not measurements.
 import { distance } from './geo.js';
 import { depTime, arrTime, dayOf } from './flight.js';
+import { tr } from './i18n.js';
 
 const H = 36e5, M = 6e4, NEAR = 100;
 
@@ -59,18 +60,18 @@ export function steps(c, { walk = null } = {}) {
   const { from, hub, hub2, to, swap, prev, next } = c, bags = mark(prev, next).bags ?? '', own = bags === 'recheck', land = own || swap, us = zone(hub.cc) === 'US', moved = !swap && otherTerminal(prev, next);
   const abroad = !open(from.cc, hub.cc), leaving = !open(hub2.cc, to.cc), cleared = us && PRECLEAR.has(from.iata), toUS = zone(to.cc) === 'US' && PRECLEAR.has(hub2.iata), eu = SCHENGEN.has(hub.cc) || /^(IE|CY)$/.test(hub.cc);
   const enter = abroad && !cleared && (us || land || !leaving), l = [], add = (key, label, min, why = '') => l.push({ key, label, min, why });
-  add('off', 'Get off the aircraft', distance(from.pos, hub.pos) > 3500 ? 15 : 10);
-  if (enter) add('passport', 'Passport control', us ? 45 : 25, us ? 'Everyone goes through US border control here, even on the way to somewhere else.' : land && leaving ? 'You have to enter the country to do this. Check whether you need a visa.' : '');
-  if (own) add('bags', 'Collect your bags', 25);
-  else if (enter && bags !== 'cabin' && (us || RECLAIM.has(hub.cc))) add('bags', 'Collect your bags and hand them back', 25, 'Usual here, even when they are checked through. Your airline will know.');
-  if (swap) add('transfer', `Travel to ${hub2.name}`, Math.round(Math.max(45, c.km * 1.4 / 45 * 60 + 30) / 5) * 5, 'A different airport. The time is a guess, so check trains and traffic.');
-  if (own) add('drop', 'Check your bags in again', 20, 'Bag desks often close 45 to 60 min before departure.');
-  const screen = land || us && enter ? '' : hub.cc === 'GB' ? 'UK airports usually screen everyone who changes planes.' : us ? moved ? 'Only if the terminals are not joined behind security.' : null : hub.cc === 'CA' ? abroad ? '' : null
-    : eu ? abroad && !TRUSTED.has(from.cc) ? 'Usual after a flight from outside the EU.' : null : abroad || leaving ? 'Most airports screen people who change planes between countries.' : null;
-  if (screen !== null) add('security', 'Security', 20, screen);
-  if (toUS) add('clear', 'US border control', 40, 'Done here, before you board.');
-  else if (leaving && !NO_EXIT.has(hub2.cc) && (enter || !abroad)) add('exit', 'Passport control on the way out', 15);
-  add('walk', next.dep.gate ? `Get to gate ${next.dep.gate}` : 'Find your next gate', walk?.minutes ?? (moved ? 25 : 15), moved ? `It leaves from terminal ${next.dep.terminal}; you land at terminal ${prev.arr.terminal}.` : '');
+  add('off', tr`Get off the aircraft`, distance(from.pos, hub.pos) > 3500 ? 15 : 10);
+  if (enter) add('passport', tr`Passport control`, us ? 45 : 25, us ? tr`Everyone goes through US border control here, even on the way to somewhere else.` : land && leaving ? tr`You have to enter the country to do this. Check whether you need a visa.` : '');
+  if (own) add('bags', tr`Collect your bags`, 25);
+  else if (enter && bags !== 'cabin' && (us || RECLAIM.has(hub.cc))) add('bags', tr`Collect your bags and hand them back`, 25, tr`Usual here, even when they are checked through. Your airline will know.`);
+  if (swap) add('transfer', tr`Travel to ${hub2.name}`, Math.round(Math.max(45, c.km * 1.4 / 45 * 60 + 30) / 5) * 5, tr`A different airport. The time is a guess, so check trains and traffic.`);
+  if (own) add('drop', tr`Check your bags in again`, 20, tr`Bag desks often close 45 to 60 min before departure.`);
+  const screen = land || us && enter ? '' : hub.cc === 'GB' ? tr`UK airports usually screen everyone who changes planes.` : us ? moved ? tr`Only if the terminals are not joined behind security.` : null : hub.cc === 'CA' ? abroad ? '' : null
+    : eu ? abroad && !TRUSTED.has(from.cc) ? tr`Usual after a flight from outside the EU.` : null : abroad || leaving ? tr`Most airports screen people who change planes between countries.` : null;
+  if (screen !== null) add('security', tr`Security`, 20, screen);
+  if (toUS) add('clear', tr`US border control`, 40, tr`Done here, before you board.`);
+  else if (leaving && !NO_EXIT.has(hub2.cc) && (enter || !abroad)) add('exit', tr`Passport control on the way out`, 15);
+  add('walk', next.dep.gate ? tr`Get to gate ${next.dep.gate}` : tr`Find your next gate`, walk?.minutes ?? (moved ? 25 : 15), moved ? tr`It leaves from terminal ${next.dep.terminal}; you land at terminal ${prev.arr.terminal}.` : '');
   return l;
 }
 /** A walk between two gates on the map, in metres and minutes. Corridors are never straight, so a third is added, and ten minutes when taxiways lie between. */

@@ -1,5 +1,7 @@
 // NOTAM splitting and decoding for ICAO and US domestic formats, done on the device.
 
+import { tr, zh } from './i18n.js';
+
 const SUBJ = { LA: 'approach lights', LB: 'aerodrome beacon', LC: 'runway centreline lights', LE: 'runway edge lights', LH: 'high-intensity runway lights', LI: 'runway end lights', LP: 'PAPI glide lights', LR: 'landing area lighting', LT: 'runway threshold lights', LV: 'VASI glide lights', LX: 'taxiway centreline lights', LY: 'taxiway edge lights', LZ: 'touchdown zone lights',
   MA: 'movement area', MB: 'bearing strength', MC: 'clearway', MD: 'declared distances', MG: 'taxi guidance', MH: 'arresting gear', MK: 'parking area', MM: 'daylight markings', MN: 'apron', MP: 'aircraft stands', MR: 'runway', MS: 'stopway', MT: 'runway threshold', MU: 'runway turning bay', MW: 'strip', MX: 'taxiway', MY: 'rapid exit taxiway',
   FA: 'aerodrome', FB: 'friction measuring device', FC: 'ceiling measurement', FD: 'docking system', FF: 'fire and rescue', FG: 'ground movement control', FH: 'helicopter area', FI: 'de-icing', FJ: 'oils', FL: 'landing direction indicator', FM: 'weather service', FO: 'fog dispersal', FP: 'heliport', FS: 'snow removal equipment', FT: 'transmissometer', FU: 'fuel', FW: 'wind indicator', FZ: 'customs',
@@ -91,6 +93,16 @@ export function decodeNotam(raw) {
   else if (n.runways.length && n.cat === 'runway') n.title = n.title.replace(/^Runway\b/, `Runway ${n.runways.slice(0, 2).join('/')}`);
   return n;
 }
+/** The heading to show. Notices are saved with an English one; in Chinese it is made again from the codes, or from a plain closure. The rest stays as written. */
+export function titleOf(n) {
+  if (!zh()) return n.title;
+  if (n.kind === 'C') return n.ref ? tr`Cancels ${n.ref}` : tr`Cancels an earlier notice`;
+  const subj = SUBJ[n.subj], cond = COND[n.cond]; if (subj && cond && !/plain-language/.test(cond)) return `${n.runways.length && n.subj === 'MR' ? `${tr(subj)} ${n.runways.slice(0, 2).join('/')} ` : tr(subj)}${tr(cond)}`;
+  const m = n.text.match(/^(?:(RWY)|TWY) ([A-Z0-9]+(?:\/[A-Z0-9]+)?) CLSD\.?$/); return m ? m[1] ? tr`Runway ${m[2]} closed` : tr`Taxiway ${m[2]} closed` : n.title;
+}
+/** Every phrase that is looked up by code, so that a test can check its translation. */
+export const PHRASES = [...Object.values(SUBJ), ...Object.values(COND), ...Object.values(CAT_LABEL), 'IFR', 'VFR', 'checklist', 'aerodrome', 'en route', 'navigation warning'];
+
 export const parseNotams = text => { const seen = new Set(); return splitNotams(text).map(decodeNotam).filter(n => { const k = `${n.icao}${n.id}${n.id ? '' : n.raw}`; return n.text && !seen.has(k) && seen.add(k); }); };
 
 /** Is it in force at time t? Daily schedules are shown to the reader, not evaluated. */
